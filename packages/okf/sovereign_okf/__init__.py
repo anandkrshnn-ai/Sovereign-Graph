@@ -18,6 +18,8 @@ from .compile import compile_bundle, concept_iri
 from .enforce import Decision, Intent, OKFGuard, TrustTier, Verdict
 from .impact import ChangeKind, ConceptChange, ImpactReport, Severity, diff_bundles
 from .loader import Bundle, Concept, load_bundle
+from .shapes import ValidationResult, validate
+from .store import GraphStoreClient, RdfLibStore, SyncResult, sync
 
 __version__ = "0.1.0"
 __all__ = [
@@ -25,4 +27,6 @@ __all__ = [
     "OKFGuard", "Verdict", "Decision", "Intent", "TrustTier",
     "compile_bundle", "concept_iri",
     "diff_bundles", "ImpactReport", "ConceptChange", "ChangeKind", "Severity",
+    "validate", "ValidationResult",
+    "sync", "SyncResult", "RdfLibStore", "GraphStoreClient",
 ]

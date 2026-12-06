@@ -1,0 +1,242 @@
+# Implementation runbook
+
+How to get from what is in this repository today to the architecture in the
+platform design: sources → discovery → steward PR → CI → OKF bundle → Turtle →
+triple store → Neo4j projection, with policy and audit crossing all of it.
+
+This is a working document. Every stage states what exists, what to build, the
+command that proves it works, and the decision that has to be made before you
+start. Stages are ordered by dependency, not by excitement.
+
+---
+
+## Where the repository is now
+
+| Layer | Status | Where |
+|---|---|---|
+| OKF bundle parsing | ✅ | `packages/okf/sovereign_okf/loader.py` |
+| Field enforcement (ALLOW/ESCALATE/REJECT/REFUSE) | ✅ | `enforce.py` |
+| Hash-chained audit of every decision | ✅ | `packages/guardrails/sovereign_guardrails/audit.py` |
+| OKF → Turtle compilation | ✅ | `compile.py` |
+| SHACL validation of the artefact | ✅ | `shapes.py` |
+| Idempotent publish to a triple store | ✅ | `store.py` (`sync`) |
+| Impact report for an ontology change | ✅ | `impact.py` |
+| Bitemporal entity memory + governed entity API | ✅ | `packages/duckdb-memory`, `packages/api` |
+| Policy-governed traversal | ✅ reference, 🟡 Neo4j | `packages/neo4j-graph` |
+| Source connectors | ❌ | — |
+| Discovery (local AI) | 🟡 client only | `packages/local-ai-bridge` |
+| Steward review UI | ❌ | — |
+| Neo4j projection from the triple store | ❌ | — |
+
+Two claims to protect: the bundle in git is authoritative, and every read is
+decided and audited. Anything that writes outside `sync()` breaks the first;
+anything that serves without `OKFGuard` breaks the second.
+
+---
+
+## Stage 1 — Make the existing suite honest (2–3 days)
+
+**Why first.** `pytest tests/` fails in directory order while each file passes
+alone (`tests/test_api_entities.py::test_pii_packs_env_toggle`). A red suite
+makes every other claim in the README unverifiable, and every later stage adds
+tests to a base you cannot trust.
+
+**Build.**
+- Reproduce with `pytest tests/ -q -x --tb=long` and fix the shared state. It is
+  almost certainly a module-level cache or an unclosed DuckDB handle, not a
+  product bug.
+- Add `pytest-randomly` so order dependence cannot come back.
+- Add the missing `hypothesis` to the CI install path (it is in `[dev]` but not
+  in `requirements.txt`, so `pip install -r requirements.txt && pytest` fails).
+
+**Acceptance.** `pytest -q` green on 3.10, 3.11 and 3.12 in one run, twice in a
+row, with `-p randomly` reseeding.
+
+**Decision.** None. Do this before anything else.
+
+---
+
+## Stage 2 — Publish the artefact, not just generate it (1 week)
+
+**Why.** `compile` proves the bundle can become RDF; `sync` proves the store is a
+projection of git and nothing else. That pair is the whole authority model.
+
+**Build.**
+- Run Fuseki (or Oxigraph) in `docker-compose.yml` next to Neo4j and Postgres.
+- Add a CI job: `validate` → `sync --store fuseki --url $FUSEKI/data` → a SPARQL
+  assertion that the graph holds the expected concept count.
+- Fix UPI precision: the detector has no PSP allowlist, so `team@internal` is a
+  VPA and precision sits at 0.781. A handle set plus "no dotted domain" lifts it.
+
+**Acceptance.** Two CI runs publish once and no-op the second time (the
+fingerprint gate). A SPARQL query returns the trust tier of every concept. A
+broken bundle fails `validate` with a readable SHACL message and never reaches
+the store.
+
+**Decision.** Which triple store is the authority — Fuseki (Jena, mature,
+Java) or Oxigraph (Rust, one binary, fast, smaller ecosystem). Pick one now;
+moving later means rewriting the query layer.
+
+---
+
+## Stage 3 — The PR that reviews itself (1 week)
+
+**Why.** This is the feature no competitor ships, and it is mostly already built:
+`impact` computes it, CI only has to post it.
+
+**Build.**
+- `.github/workflows/ontology-pr.yml`: on `pull_request` touching
+  `demo/bundles/**` or any bundle path, run
+  `impact --new <bundle> --base ${{ github.event.pull_request.base.sha }} --fail-on-breaking --format md --out impact.md`
+  and comment `impact.md` on the PR.
+- `CODEOWNERS` per domain: `bundles/marketing/** @marketing-steward`,
+  `bundles/finance/** @finance-steward`. The spec's own idea — a marketing person
+  owns the marketing slice — becomes a one-line policy.
+- Add a preview environment: `sync` the PR branch to a `pr-<number>` graph so a
+  steward can query the proposed ontology before merging.
+
+**Acceptance.** A PR that deprecates a metric gets a comment naming the three
+concepts that depend on it and the workflow fails; a PR that adds a concept
+passes with an informational report.
+
+**Decision.** Do breaking changes need a migration note in the PR body? (I would
+say yes — `--fail-on-breaking` plus a required checkbox is the cheapest governance
+that actually works.)
+
+---
+
+## Stage 4 — One real connector (2 weeks)
+
+**Why.** Everything above operates on a bundle a human wrote. The architecture
+needs a bundle the system *derived* from a source, or it is a very well-governed
+empty room.
+
+**Build.**
+- `packages/connectors/` with a `Connector` protocol: `profile()` returns tables,
+  columns, types, null rates, cardinality, candidate keys.
+- One implementation: **JDBC via `jaydebeapi`** or, simpler, `sqlalchemy` +
+  `sqlalchemy.inspect`. That single connector covers Postgres, MySQL, SQL Server
+  and Oracle — 80% of enterprise RDBMS for 20% of the work.
+- `profile → draft OKF bundle`: one concept per table, `type: Table`,
+  `status: draft`, `generated.by: process:profiler`, and **no `verified`** — so
+  the guard escalates every one of them until a steward signs off. That is the
+  whole point of the trust tier and it falls out for free.
+- Do **not** invent metrics from a profiler. Metrics are opinions; only a human
+  certifies an opinion.
+
+**Acceptance.** Point it at a scratch Postgres, get a draft bundle, run
+`validate` (conforms), run `sync` (publishes), then ask `OKFGuard` for a concept
+and get ESCALATE `okf.unverified`. A steward adds `verified:`, re-syncs, and the
+same question returns ALLOW.
+
+**Decision.** Does a profile run on a schedule (drift detection) or on demand?
+Scheduled is the product; on-demand is the demo.
+
+---
+
+## Stage 5 — Discovery with provenance (3–4 weeks)
+
+**Why.** Unstructured data is where the value is and where the trust problem is.
+Everything here must land in a review queue, never in `main`.
+
+**Build.**
+- Extraction produces **candidate triples**, each carrying: source document,
+  character span, extractor model + version, confidence, timestamp.
+- Candidates are written as `status: draft`, `generated.by: <model>/<version>`,
+  with `sources[]` pointing at the document — which the OKF spec already
+  specifies. Do not invent a side-channel schema.
+- A steward UI (a form over the file, or the PR itself) promotes a candidate by
+  adding `verified:` and flipping `status`.
+- Redaction before inference: `local-ai-bridge` already refuses non-local hosts
+  and redacts PII; keep that boundary and test it (`tests/test_no_egress.py`).
+
+**Acceptance.** Ten PDFs in, N candidates out, every one traceable to a page and
+a span, none servable until verified, and zero network egress in default mode.
+
+**Decision.** Which extractor: a local LLM (quality, cost, latency) or
+deterministic parsing plus rules (worse recall, auditable)? Start deterministic
+for structure (tables, headers, IDs) and use the LLM only for prose.
+
+---
+
+## Stage 6 — Neo4j as a projection (2 weeks)
+
+**Why.** Users want to *see* the graph; traversal wants an LPG. Neither should
+touch the authority.
+
+**Build.**
+- Neo4j is written **from the triple store**, never from the bundle:
+  SPARQL `CONSTRUCT` → RDF → `neosemantics` (`n10s.rdf.import`) → LPG.
+- Rebuild is a full replace keyed on the bundle fingerprint, so a Neo4j outage
+  costs a rebuild, not a reconciliation.
+- Policy on every traversal step: `packages/neo4j-graph/traversal.py` already
+  defines the semantics; wire the Cypher path to the same `OKFGuard`.
+- Visualisation filters **in the API**, per node and per edge, using the same
+  policy engine. A graph explorer that shows a node the user may not see is a
+  data leak with a nice UI.
+
+**Acceptance.** Drop the Neo4j volume, re-run the projection, and the graph
+returns identical to the previous fingerprint. A REJECT node is absent from the
+API response and its existence is not leaked (this means fixing
+`rejected_count`).
+
+**Decision.** Do you need reasoning (OWL) or only traversal? If only traversal,
+skip the reasoner and save a month; add RDFS closure later if a customer asks.
+
+---
+
+## Stage 7 — Enterprise surface (4 weeks, parallelisable)
+
+- OIDC (Keycloak in compose, "bring your own IdP" in production); roles from
+  claims; SCIM later.
+- Tenant isolation: `tenant_id` on every row, graph name and audit entry, with a
+  cross-tenant test that must fail to leak.
+- Postgres audit backend with the same chain semantics; JSONL stays the dev
+  default.
+- Helm chart, air-gapped values, SBOM, signed images, OTel traces, `/metrics`.
+- MCP server over the governed tools — the distribution channel for agents.
+
+**Acceptance.** Deploy to a 3-node cluster, kill a pod mid-write, chain still
+verifies; a cross-tenant read is denied and audited; an agent over MCP gets a
+REJECT it handles correctly.
+
+---
+
+## The sequence, honestly
+
+```
+Stage 1  ── 3 days   unblocks everything
+Stage 2  ── 1 week   authority model is real
+Stage 3  ── 1 week   the feature that sells
+Stage 4  ── 2 weeks  first real input
+Stage 5  ── 4 weeks  the hard one
+Stage 6  ── 2 weeks  visualisation
+Stage 7  ── 4 weeks  the enterprise gate
+```
+
+Eleven to twelve weeks for one strong engineer to reach Stage 4, which is the
+first point where a design partner can use it on their own data. Stages 5–7 are
+where the calendar stops being predictable, because discovery quality and
+enterprise security review are both open-ended.
+
+**Cut line.** If time runs short, cut Stage 5 before Stage 2 or 3. A governed
+ontology of tables a steward wrote by hand is a product; an AI that guesses
+classes nobody publishes is a demo.
+
+---
+
+## Anti-patterns this runbook is designed to avoid
+
+1. **Two sources of truth.** If anything writes to the store except `sync()`, the
+   fingerprint stops meaning anything. Make `sync()` the only writer and put a
+   test on it.
+2. **Serving around the guard.** A dashboard that reads the triple store directly
+   and shows everything is the most common way a governance product becomes
+   decorative. Every read path goes through `OKFGuard`.
+3. **Certifying by extraction.** A model that writes `verified:` has defeated the
+   trust tier. Only `human:` actors may verify; assert it in a test.
+4. **"All databases".** One connector done properly, with a profile schema and a
+   draft-bundle contract, beats eight half-connectors. The SDK is the promise;
+   the connector is the proof.
+5. **Rebuilding Neo4j from the bundle.** It will drift from the store within a
+   month. One direction only: bundle → Turtle → store → Neo4j.

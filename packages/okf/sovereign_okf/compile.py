@@ -137,7 +137,13 @@ def compile_bundle(bundle: Bundle, bundle_name: Optional[str] = None,
         "",
     ]
     prefixes = [f"@prefix {prefix}: <{uri}> ." for prefix, uri in PREFIXES.items()]
-    body: list[str] = []
+    body: list[str] = [
+        f"<urn:sg:{quote(name, safe='')}:bundle> a sg:Bundle ;",
+        f"    sg:bundleName {_literal(name)} ;",
+        f"    sg:fingerprint {_literal(bundle.fingerprint())} ;",
+        f"    sg:conceptCount {len(bundle)} .",
+        "",
+    ]
     for concept_id in sorted(bundle.concepts):
         body.extend(concept_triples(bundle.concepts[concept_id], name, now))
         body.append("")

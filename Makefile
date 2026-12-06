@@ -1,4 +1,4 @@
-.PHONY: help test lint bench bench-update demo compile impact install
+.PHONY: help test lint bench bench-update demo compile impact validate sync install
 
 help:
 	@echo "make test    run the pytest suite"
@@ -8,6 +8,8 @@ help:
 	@echo "make demo    enforce the OKF sample bundle: six refusals"
 	@echo "make compile render the OKF bundle as Turtle (build/acme.ttl)"
 	@echo "make impact  show what a sample ontology change breaks"
+	@echo "make validate check the bundle against the OKF SHACL shapes"
+	@echo "make sync    publish the bundle to a local store (idempotent)"
 
 test:
 	python -m pytest -q
@@ -29,3 +31,9 @@ compile:
 
 impact:
 	python -m sovereign_okf.cli impact --old demo/bundles/acme_retail --new demo/bundles/acme_retail
+
+validate:
+	python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
+
+sync:
+	python -m sovereign_okf.cli sync --bundle demo/bundles/acme_retail --path build/store.trig

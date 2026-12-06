@@ -20,6 +20,8 @@ from typing import Optional
 from .compile import compile_bundle
 from .impact import diff_bundles
 from .loader import load_bundle
+from .shapes import validate as validate_shapes
+from .store import GraphStoreClient, RdfLibStore, sync
 
 
 def _git(root: Path, *args: str) -> str:
@@ -63,6 +65,31 @@ def cmd_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate(args: argparse.Namespace) -> int:
+    bundle = load_bundle(args.bundle)
+    result = validate_shapes(compile_bundle(bundle))
+    status = "conforms" if result.conforms else f"{result.violations} violation(s)"
+    print(f"{len(bundle)} concepts: {status}")
+    if not result.conforms:
+        print(result.report_text)
+    return 0 if result.conforms else 1
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    bundle = load_bundle(args.bundle)
+    store = RdfLibStore(args.path)
+    if args.store == "fuseki":
+        if not args.url:
+            raise SystemExit("sync --store fuseki needs --url (the Graph Store endpoint)")
+        store = GraphStoreClient(args.url)
+    result = sync(bundle, store, graph=args.graph, force=args.force, validate=not args.skip_validate)
+    print(f"graph      : {result.graph}")
+    print(f"fingerprint: {result.fingerprint[:16]}...")
+    print(f"published  : {result.published} ({result.reason})")
+    print(f"validated  : {result.validated}")
+    return 0
+
+
 def cmd_impact(args: argparse.Namespace) -> int:
     new = load_bundle(args.new)
     if args.base:
@@ -95,6 +122,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None, help="write to a file instead of stdout")
     p.add_argument("--name", default=None, help="bundle name used in IRIs (default: directory name)")
     p.set_defaults(func=cmd_compile)
+
+    p = sub.add_parser("validate", help="check a bundle against the OKF SHACL shapes")
+    p.add_argument("--bundle", required=True)
+    p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("sync", help="publish a bundle to a triple store (idempotent)")
+    p.add_argument("--bundle", required=True)
+    p.add_argument("--graph", default=None, help="target graph IRI (default: urn:sg:<bundle>)")
+    p.add_argument("--store", choices=["memory", "fuseki"], default="memory")
+    p.add_argument("--path", default=None, help="memory store file (trig); persists between runs")
+    p.add_argument("--url", default=None, help="Graph Store endpoint, e.g. http://localhost:3030/ds/data")
+    p.add_argument("--force", action="store_true", default=False, help="republish even if the fingerprint matches")
+    p.add_argument("--skip-validate", action="store_true", default=False)
+    p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("impact", help="report what an ontology change breaks")
     p.add_argument("--new", required=True)

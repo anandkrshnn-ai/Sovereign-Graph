@@ -1,0 +1,201 @@
+"""Publish a compiled bundle to a triple store: the GitOps apply step.
+
+The architecture has one rule: **the bundle in git is authoritative, the store is
+a projection.** This module is the only thing allowed to write to the store, and
+it writes only when the bundle fingerprint changed, so re-running a pipeline is a
+no-op rather than a churn of identical graphs.
+
+Two backends:
+
+* :class:`RdfLibStore` -- an in-process rdflib ``Dataset``. Used by the tests and
+  by ``sync --store memory``, and the reference for what "publish" means.
+* :class:`GraphStoreClient` -- the SPARQL 1.1 Graph Store HTTP Protocol, which is
+  what Jena Fuseki, GraphDB, Stardog and Blazegraph all speak. One client, most
+  triple stores, no vendor SDK.
+
+Neo4j is deliberately *not* a target here. It is an LPG, it cannot ingest
+Turtle without ``neosemantics``, and it is a projection of the triple store for
+traversal and visualisation -- not the authority. Keep the two writes separate so
+a Neo4j outage can never corrupt the semantic layer.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Protocol
+
+from .compile import compile_bundle
+from .loader import Bundle
+from .shapes import validate as validate_shapes
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    graph: str
+    fingerprint: str
+    published: bool
+    reason: str
+    validated: Optional[bool] = None
+
+    def to_dict(self) -> dict:
+        return {"graph": self.graph, "fingerprint": self.fingerprint, "published": self.published,
+                "reason": self.reason, "validated": self.validated}
+
+
+class TripleStore(Protocol):
+    """The three operations a store must support to be a projection target."""
+
+    def put_graph(self, graph: str, turtle: str) -> None: ...
+
+    def get_graph(self, graph: str) -> Optional[str]: ...
+
+    def delete_graph(self, graph: str) -> None: ...
+
+
+# --- in-process backend ----------------------------------------------------
+
+
+class RdfLibStore:
+    """rdflib dataset. In memory by default; give it a ``path`` and it persists.
+
+    Persistence matters because idempotency is a claim about *the store across
+    runs*: a fresh in-memory dataset is always empty, so a second sync would
+    always look like a first one.
+    """
+
+    def __init__(self, path: Optional[str] = None) -> None:
+        import rdflib
+
+        self._rdflib = rdflib
+        self.path = path
+        self.dataset = rdflib.Dataset()
+        if path and Path(path).exists():
+            self.dataset.parse(path, format="trig")
+
+    def _flush(self) -> None:
+        if self.path:
+            target = Path(self.path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.dataset.serialize(destination=str(target), format="trig")
+
+    def put_graph(self, graph: str, turtle: str) -> None:
+        parsed = self._rdflib.Graph()
+        parsed.parse(data=turtle, format="turtle")
+        target = self.dataset.graph(self._rdflib.URIRef(graph))
+        target.remove((None, None, None))
+        for triple in parsed:
+            target.add(triple)
+        self._flush()
+
+    def get_graph(self, graph: str) -> Optional[str]:
+        target = self.dataset.graph(self._rdflib.URIRef(graph))
+        if len(target) == 0:
+            return None
+        return target.serialize(format="turtle")
+
+    def delete_graph(self, graph: str) -> None:
+        self.dataset.graph(self._rdflib.URIRef(graph)).remove((None, None, None))
+        self._flush()
+
+    def triples(self, graph: str) -> int:
+        return len(self.dataset.graph(self._rdflib.URIRef(graph)))
+
+
+# --- HTTP backend ----------------------------------------------------------
+
+
+class GraphStoreClient:
+    """SPARQL 1.1 Graph Store HTTP Protocol client (Fuseki, GraphDB, Stardog, Blazegraph)."""
+
+    def __init__(self, url: str, *, timeout: float = 30.0, auth: Optional[tuple[str, str]] = None):
+        import httpx
+
+        self.url = url.rstrip("/")
+        self._client = httpx.Client(timeout=timeout, auth=auth)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "GraphStoreClient":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _params(self, graph: str) -> dict:
+        return {"graph": graph}
+
+    def put_graph(self, graph: str, turtle: str) -> None:
+        response = self._client.put(self.url, params=self._params(graph), content=turtle.encode("utf-8"),
+                                    headers={"Content-Type": "text/turtle; charset=utf-8"})
+        response.raise_for_status()
+
+    def get_graph(self, graph: str) -> Optional[str]:
+        response = self._client.get(self.url, params=self._params(graph),
+                                    headers={"Accept": "text/turtle"})
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.text or None
+
+    def delete_graph(self, graph: str) -> None:
+        response = self._client.delete(self.url, params=self._params(graph))
+        if response.status_code not in (200, 202, 204, 404):
+            response.raise_for_status()
+
+
+# --- the apply step --------------------------------------------------------
+
+_FINGERPRINT_QUERY = "PREFIX sg: <urn:sg:vocab:> SELECT ?f WHERE { ?b a sg:Bundle ; sg:fingerprint ?f } LIMIT 1"
+
+
+def stored_fingerprint(store: TripleStore, graph: str) -> Optional[str]:
+    """Read the fingerprint of what is currently published, if anything is."""
+    if isinstance(store, RdfLibStore):
+        rdflib = store._rdflib
+        rows = list(store.dataset.graph(rdflib.URIRef(graph)).query(_FINGERPRINT_QUERY))
+        return str(rows[0][0]) if rows else None
+    turtle = store.get_graph(graph)
+    if not turtle:
+        return None
+    import rdflib
+
+    graph_obj = rdflib.Graph().parse(data=turtle, format="turtle")
+    rows = list(graph_obj.query(_FINGERPRINT_QUERY))
+    return str(rows[0][0]) if rows else None
+
+
+def sync(bundle: Bundle, store: TripleStore, *, graph: Optional[str] = None,
+         force: bool = False, validate: bool = True) -> SyncResult:
+    """Publish the bundle to ``store`` if — and only if — its fingerprint changed.
+
+    ``validate=True`` runs the SHACL shapes first and refuses to publish a
+    malformed graph. If ``pyshacl`` is not installed the check is reported as
+    ``validated=None`` rather than silently claiming a pass.
+    """
+    target = graph or f"urn:sg:{bundle.root.name}"
+    fingerprint = bundle.fingerprint()
+    turtle = compile_bundle(bundle)
+
+    validated: Optional[bool] = None
+    if validate:
+        try:
+            result = validate_shapes(turtle)
+        except RuntimeError:
+            validated = None
+        else:
+            validated = result.conforms
+            if not result.conforms:
+                raise ValueError(f"bundle does not conform to the OKF shapes "
+                                 f"({result.violations} violation(s)):\n{result.report_text}")
+
+    current = stored_fingerprint(store, target)
+    if current == fingerprint and not force:
+        return SyncResult(target, fingerprint, published=False,
+                          reason="store already holds this fingerprint", validated=validated)
+
+    store.put_graph(target, turtle)
+    reason = "published" if current is None else "fingerprint changed; graph replaced"
+    if force and current == fingerprint:
+        reason = "forced republish"
+    return SyncResult(target, fingerprint, published=True, reason=reason, validated=validated)

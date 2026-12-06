@@ -33,6 +33,12 @@ jobs:
         run: |
           python -m sovereign_okf.cli compile --bundle demo/bundles/acme_retail --out build/acme.ttl
           test -s build/acme.ttl
+      - name: Validate the bundle against the OKF shapes
+        run: python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
+      - name: Publish idempotently (second run must be a no-op)
+        run: |
+          python -m sovereign_okf.cli sync --bundle demo/bundles/acme_retail --path build/store.trig
+          python -m sovereign_okf.cli sync --bundle demo/bundles/acme_retail --path build/store.trig | grep "already holds this fingerprint"
 
   neo4j-integration:
     runs-on: ubuntu-latest
