@@ -1,6 +1,8 @@
 # Sovereign Graph — Unique Features
 
-Sovereign Graph is a **local-first sovereign semantic ontology**. It keeps the strengths of
+Sovereign Graph today ships as the governance and audit plane for AI agents that read enterprise data (see the
+[README](../README.md) and [limitations.md](limitations.md)). Its long-term direction is a **local-first sovereign
+semantic ontology**. This page tracks that direction against the strengths of
 [NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology) (discovery, certified metrics, join validation,
 `check_answerable`, Apache Ossie interchange, MCP access) and of agentic knowledge graphs (provenance, abstention,
 multi-hop reasoning, steward certification), then adds a governance and time layer neither provides out of the box.
@@ -16,29 +18,29 @@ multi-hop reasoning, steward certification), then adds a governance and time lay
 | Capability | NVIDIA Auto Ontology | Agentic KG (typical) | **Sovereign Graph** |
 |---|---|---|---|
 | Ontology discovery from source DBs | ✅ LLM-assisted, profiles values, infers FKs | 🟡 LLM entity/relation extraction | 🗺 adapters via `osi-adapter` + `local-ai-bridge`; run discovery with local models |
-| Certified metrics (reviewed SQL) | ✅ SQL attributes with certification mark; certification is a label and (per independent analyses) not a retrieval gate | ❌ rare | 🟡 `Metric.certified`; `check_answerable` can **require** certification (gate, not label) |
-| Join validation | ✅ checks join predicates against semantic FK graph | ❌ | 🟡 `validate_joins` (existence + type compatibility); data-overlap probing 🗺 |
-| `check_answerable` / abstention | ✅ coverage check over MCP | 🟡 ad-hoc "I don't know" | ✅ `check_answerable` returns reasons; abstains rather than guesses |
+| Certified metrics (reviewed SQL) | ✅ SQL attributes with certification mark; certification is a label and (per independent analyses) not a retrieval gate | ❌ rare | ✅ `Metric.certified`; `check_answerable` **requires** certification by default (gate, not label) |
+| Join validation | ✅ checks join predicates against semantic FK graph | ❌ | ✅ `validate_joins` / `require_valid_joins` (existence + type compatibility), scoped to the join path in `check_answerable`; data-overlap probing 🗺 |
+| `check_answerable` / abstention | ✅ coverage check over MCP | 🟡 ad-hoc "I don't know" | ✅ multi-hop, cycle-safe; returns join paths or reasons; `POST /semantic/check-answerable` |
 | Open interchange (Ossie / OSI) | ✅ Apache Ossie import/export | ❌ | 🟡 `osi-adapter` minimal subset (JSON/YAML) |
 | MCP access | ✅ read-only MCP tools | 🟡 varies | 🗺 MCP façade over the FastAPI guardrails |
-| Provenance / lineage | ✅ term → table/column, SQL returned with answers | ✅ source-doc provenance | 🟡 version `source`, hash-chained audit of every decision |
-| Multi-hop reasoning | 🟡 join-path planning | ✅ graph traversal | 🟡 policy-governed multi-hop traversal (reference impl) |
+| Provenance / lineage | ✅ term → table/column, SQL returned with answers | ✅ source-doc provenance | 🟡 version `source`, traversal provenance paths, hash-chained audit of every entity read/write |
+| Multi-hop reasoning | 🟡 join-path planning | ✅ graph traversal | 🟡 multi-hop join paths ✅; policy-governed traversal (in-memory reference, not yet over HTTP/Neo4j) |
 | Steward certification | ✅ UI certification | 🟡 varies | 🟡 certification flag + `certify` action gated by policy |
-| Temporal versioning (bitemporal) | ❌ | 🟡 sometimes timestamps | ✅ DuckDB `valid_*` + `tx_*` with as-of queries and corrections |
-| Policy-governed traversal (ALLOW/ESCALATE/REJECT) | 🟡 per-user permissions at the app layer | ❌ | ✅ policy engine + traversal pruning |
+| Temporal versioning (bitemporal) | ❌ | 🟡 sometimes timestamps | ✅ DuckDB `valid_*` + `tx_*`, as-of queries, corrections, late-arriving facts; exposed over HTTP |
+| Policy-governed traversal (ALLOW/ESCALATE/REJECT) | 🟡 per-user permissions at the app layer | ❌ | ✅ per-path, order-independent, no leaks (reference impl); policy-gated entity reads over HTTP ✅ |
 | Freshness decay | ❌ | ❌ | ✅ exponential decay score + max-age thresholds |
-| PII detection / redaction at the boundary | 🟡 optional PII tagging at ingest | ❌ | ✅ SSN/email/phone/card (Luhn), redaction, never logs raw values |
-| Tamper-evident audit | ❌ | ❌ | ✅ SHA-256 hash-chained JSONL + `/audit/verify` |
+| PII detection / redaction at the boundary | 🟡 optional PII tagging at ingest | ❌ | ✅ US + India packs (Aadhaar/Verhoeff, PAN, GSTIN checksum, IFSC, UPI, +91, EPIC, passport, DL); redaction on reads; never logs raw values |
+| Tamper-evident audit | ❌ | ❌ | ✅ SHA-256 hash-chained JSONL, multi-process safe, `/audit/verify` |
 | Hardware-anchored attestation | ❌ | ❌ | 🗺 PTV-compatible anchoring of audit head hash |
 | Self-healing drift detection | ❌ | ❌ | 🗺 |
 | Counterfactual paths | ❌ | ❌ | 🗺 |
 | Local feedback-loop metric mining | 🟡 mines query history for SQL attributes | ❌ | 🗺 local-only, privacy-preserving |
-| Cross-store federation | ❌ (Postgres + pgvector) | 🟡 | 🟡 DuckDB ⟷ Neo4j today; more stores 🗺 |
+| Cross-store federation | ❌ (Postgres + pgvector) | 🟡 | 🗺 shared `entity_id`/`content_hash` contract exists; no sync between DuckDB and Neo4j yet |
 | Deterministic replay | ❌ | ❌ | 🗺 built on audit chain + bitemporal as-of |
 | Idempotent GitOps fingerprinting | ❌ | ❌ | ✅ canonical SHA-256 `fingerprint(model)`; idempotent upserts |
 | Privacy-preserving / offline mode | ❌ (server + hosted models) | ❌ | ✅ local-only bridge (refuses remote hosts), PII redaction before inference |
 | Multi-modal hooks | ❌ | 🟡 | 🗺 |
-| Deployment | Server + Postgres/pgvector | varies | Single process; DuckDB file; Neo4j optional; runs on a laptop or Replit |
+| Deployment | Server + Postgres/pgvector | varies | Single process; DuckDB file; Neo4j optional (CI integration-tested); runs on a laptop or Replit |
 
 ## 2. Differentiators in detail
 
@@ -49,8 +51,10 @@ row in transaction time. You can answer "what did we believe on March 3 about th
 [phase1-temporal-freshness.md](phase1-temporal-freshness.md) and `packages/duckdb-memory`.
 
 ### 2.2 Policy-governed traversal — ✅ (reference) / 🟡 (Neo4j)
-Every node on a multi-hop path is evaluated by the policy engine. **ALLOW** → continue; **ESCALATE** → surfaced for human
-review but traversal does not pass through; **REJECT** → pruned silently (existence is not leaked). See
+Every step on a multi-hop path is evaluated by the policy engine, per path rather than cached per node. **ALLOW** →
+continue; **ESCALATE** → surfaced for human review only if no authorised path reaches the node; **REJECT** → pruned
+silently (no count or trace unless an admin opts into `debug=True`). Results are independent of edge order. Entity reads
+over HTTP apply the same decision model (REJECT is indistinguishable from "not found"). See
 `packages/neo4j-graph/.../traversal.py`.
 
 ### 2.3 Freshness decay — ✅
@@ -76,12 +80,12 @@ a bitemporal snapshot with a modified policy or removed edge, and diffing the re
 Mine the user's own (locally stored) query history and corrections to propose new metric definitions and synonyms. Nothing
 leaves the box; proposals enter as *uncertified* until a steward approves.
 
-### 2.8 Cross-store federation — 🟡
+### 2.8 Cross-store federation — 🗺
 One logical ontology, multiple stores: DuckDB (analytical, bitemporal memory) and Neo4j (relationships/traversal) share the
 same `entity_id` and `content_hash`, so versions can be reconciled and queried across stores.
 
 ### 2.9 Deterministic replay + audit hash-chain — ✅ chain / 🗺 replay
-Every guardrail decision is appended to a hash-chained log with the inputs that mattered (roles, tags, PII types,
+Every guardrail decision and every entity read/write is appended to a hash-chained log (safe across processes) with the inputs that mattered (roles, tags, PII types,
 freshness). Combined with as-of queries, any past decision can be re-evaluated deterministically.
 
 ### 2.10 Idempotent GitOps fingerprinting — ✅
@@ -96,8 +100,7 @@ default, redacts PII before inference, and audits only prompt hashes and redacti
 Extension points for images/PDF/audio: a modality-specific extractor produces entities with `source` and
 `content_hash`, which then flow through the same PII → policy → audit pipeline.
 
-## 3. Honest limitations (v0.1)
-- PII detection is regex + checksum based: it will miss names, addresses and free-form identifiers. Use it as a baseline,
-  not a compliance guarantee.
-- The Neo4j Cypher is not exercised against a live server in CI.
-- The audit chain is tamper-*evident*, not tamper-*proof*, until attestation anchoring lands.
+## 3. Honest limitations
+The full, maintained list is in [limitations.md](limitations.md). In short: regex PII is not a compliance guarantee;
+the audit chain is tamper-*evident*, not tamper-*proof*, until anchoring lands; no OIDC or multi-tenant isolation; Neo4j
+is covered by CI integration tests but not yet wired into the API.

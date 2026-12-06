@@ -1,3 +1,4 @@
+# Prefer: pip install -e ".[dev]"  (pyproject.toml is the source of truth)
 # Runtime
 fastapi>=0.110
 uvicorn[standard]>=0.29
@@ -11,3 +12,4 @@ PyYAML>=6.0   # optional: YAML semantic models in osi-adapter
 # Dev / test
 pytest>=8.0
 ruff>=0.4
+hypothesis>=6.100

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+
 from sovereign_duckdb_memory import MemoryStore
 from sovereign_guardrails import AccessRequest, PolicyEngine
 from sovereign_local_ai_bridge import LocalAIBridge, RemoteHostError
@@ -89,10 +90,11 @@ def test_policy_governed_traversal():
         return lambda n: eng.evaluate(AccessRequest(roles=[role], action="traverse", resource_tags=n.tags)).decision
 
     res = g.traverse("a", authorize("analyst"))
-    assert res.visited == ["b", "e"] and res.escalated == ["c", "d"] and res.rejected_count == 0
+    assert res.visited == ["b", "e"] and res.escalated == ["c", "d"] and res.rejected_count is None
     res = g.traverse("a", authorize("guest"))
     assert res.visited == ["b"]  # guest sees only the public node; untagged/sensitive nodes are pruned
-    assert res.rejected_count >= 2
+    assert res.rejected_count is None and res.escalated == []  # nothing about hidden nodes leaks
+    assert g.traverse("a", authorize("guest"), debug=True).rejected_count >= 2  # explicit admin/debug opt-in
     assert g.traverse("a", authorize("admin"), max_hops=1).visited == ["b", "c", "d"]
     assert g.traverse("zzz", authorize("admin")).visited == []
 

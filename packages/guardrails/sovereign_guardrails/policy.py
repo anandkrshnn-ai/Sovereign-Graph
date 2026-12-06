@@ -16,7 +16,7 @@ from typing import Any, Optional, Union
 
 from pydantic import BaseModel, Field
 
-from .pii import HIGH_RISK_TYPES, PIIType
+from .pii import DEFAULT_PACKS, HIGH_RISK_TYPES, PIIType, types_for_packs
 
 
 class Decision(str, Enum):
@@ -112,9 +112,13 @@ def rule_matches(rule: PolicyRule, req: AccessRequest, ctx: EvaluationContext) -
 
 
 class PolicyEngine:
-    def __init__(self, rules: Optional[list[PolicyRule]] = None, default_decision: Decision = Decision.REJECT):
+    def __init__(self, rules: Optional[list[PolicyRule]] = None, default_decision: Decision = Decision.REJECT,
+                 pii_packs: Optional[list[str]] = None):
         self.rules = sorted(rules if rules is not None else default_rules(), key=lambda r: -r.priority)
         self.default_decision = default_decision
+        #: PII detector packs used when this policy scans content (default: US + IN).
+        self.pii_packs = [p.strip().upper() for p in (pii_packs if pii_packs is not None else DEFAULT_PACKS)]
+        types_for_packs(self.pii_packs)  # validate pack names early
         ids = [r.id for r in self.rules]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate rule ids in policy")
@@ -122,7 +126,7 @@ class PolicyEngine:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PolicyEngine":
         rules = [PolicyRule.model_validate(r) for r in data.get("rules", [])]
-        return cls(rules, Decision(data.get("default_decision", "REJECT")))
+        return cls(rules, Decision(data.get("default_decision", "REJECT")), pii_packs=data.get("pii_packs"))
 
     @classmethod
     def from_file(cls, path: Union[str, Path]) -> "PolicyEngine":
@@ -171,7 +175,7 @@ def default_rules() -> list[PolicyRule]:
                    description="only admin/compliance may write or delete",
                    not_roles=privileged, actions=["write", "delete", "certify"]),
         PolicyRule(id="reject-high-risk-pii", effect=Decision.REJECT, priority=90,
-                   description="SSN / credit card data may not be exposed to non-privileged roles",
+                   description="government IDs (SSN, Aadhaar, PAN, passport, voter ID, DL) and card data may not be exposed to non-privileged roles",
                    not_roles=privileged, when=RuleCondition(high_risk_pii=True)),
         PolicyRule(id="escalate-pii", effect=Decision.ESCALATE, priority=60,
                    description="content containing PII needs review",

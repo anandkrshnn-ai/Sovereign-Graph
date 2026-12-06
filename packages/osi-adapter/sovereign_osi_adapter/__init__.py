@@ -1,7 +1,9 @@
 """OSI-style semantic model adapter for Sovereign Graph."""
-from .model import (Dataset, FieldDef, Metric, Relationship, SemanticModel, check_answerable, fingerprint,
-                    load_model, load_model_file, validate_joins)
+from .model import (Dataset, FieldDef, JoinValidationError, Metric, Relationship, SemanticModel, check_answerable,
+                    fingerprint, join_path, load_model, load_model_file, relationship_problems,
+                    require_valid_joins, validate_joins)
 
-__version__ = "0.1.0"
-__all__ = ["Dataset", "FieldDef", "Metric", "Relationship", "SemanticModel", "check_answerable", "fingerprint",
-           "load_model", "load_model_file", "validate_joins"]
+__version__ = "0.2.0"
+__all__ = ["Dataset", "FieldDef", "JoinValidationError", "Metric", "Relationship", "SemanticModel",
+           "check_answerable", "fingerprint", "join_path", "load_model", "load_model_file",
+           "relationship_problems", "require_valid_joins", "validate_joins"]

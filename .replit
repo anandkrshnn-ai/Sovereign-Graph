@@ -1,7 +1,7 @@
 language = "python3"
 entrypoint = "main.py"
 modules = ["python-3.11"]
-run = "pip install -q -r requirements-replit.txt && python main.py"
+run = "pip install -q -e . && python main.py"
 
 [nix]
 channel = "stable-24_05"

@@ -19,10 +19,16 @@ import hashlib
 import json
 import os
 import threading
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
+
+try:  # POSIX advisory locks for cross-process appends
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 GENESIS_HASH = "0" * 64
 
@@ -54,62 +60,117 @@ class VerifyResult:
 
 
 class AuditLog:
-    """Append-only audit log. Thread-safe within a process."""
+    """Append-only audit log, safe across threads *and* processes.
+
+    Appends take an exclusive ``fcntl.flock`` on the log file, re-read the chain head from the
+    file's last line while holding the lock (so a second process, e.g. another uvicorn worker,
+    always extends the true head), write + fsync, then release. The head is cached together with
+    the file size so the common single-writer case reads only the tail line, never the whole file.
+    On platforms without ``fcntl`` (Windows) it falls back to a process-local lock.
+    """
 
     def __init__(self, path: Union[str, Path]):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self.path.touch(exist_ok=True)
-        self._next_seq, self._head = self._load_state()
+        with self.path.open("rb") as fh:
+            self._lock_file(fh, exclusive=False)
+            try:
+                self._next_seq, self._head, self._size = self._read_head(fh)
+            finally:
+                self._unlock_file(fh)
 
-    def _load_state(self) -> tuple[int, str]:
-        last = None
-        with self.path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                if line.strip():
-                    last = line
+    # -- locking helpers -------------------------------------------------------------------
+    @staticmethod
+    def _lock_file(fh, exclusive: bool) -> None:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+
+    @staticmethod
+    def _unlock_file(fh) -> None:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    @staticmethod
+    def _last_line(fh) -> tuple[Optional[bytes], int]:
+        """Return (last non-empty line, file size) by reading backwards from the end."""
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        if size == 0:
+            return None, 0
+        block = 4096
+        buf = b""
+        pos = size
+        while pos > 0:
+            step = min(block, pos)
+            pos -= step
+            fh.seek(pos)
+            buf = fh.read(step) + buf
+            stripped = buf.rstrip()
+            if stripped and (b"\n" in stripped or pos == 0):
+                return stripped.rsplit(b"\n", 1)[-1], size
+        return None, size
+
+    def _read_head(self, fh) -> tuple[int, str, int]:
+        last, size = self._last_line(fh)
         if last is None:
-            return 0, GENESIS_HASH
+            return 0, GENESIS_HASH, size
         try:
             e = json.loads(last)
-            return int(e["seq"]) + 1, str(e["hash"])
+            return int(e["seq"]) + 1, str(e["hash"]), size
         except (ValueError, KeyError, TypeError):
             # Corrupt tail: refuse to silently extend; verify_chain will report it.
             raise ValueError(f"audit log {self.path} has a corrupt last entry; run verify_chain()")
 
     def head(self) -> str:
-        """Hash of the latest entry (anchor this externally for tail-truncation detection)."""
-        return self._head
+        """Hash of the latest entry, re-read from disk (anchor it externally to detect tail truncation)."""
+        with self._lock, self.path.open("rb") as fh:
+            self._lock_file(fh, exclusive=False)
+            try:
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() != self._size:
+                    self._next_seq, self._head, self._size = self._read_head(fh)
+            finally:
+                self._unlock_file(fh)
+            return self._head
 
     def append(self, event_type: str, actor: str = "system", payload: Optional[dict] = None) -> dict:
-        with self._lock:
-            entry = {
-                "seq": self._next_seq,
-                "ts": datetime.now(timezone.utc).isoformat(),
-                "event_type": event_type,
-                "actor": actor,
-                "payload": payload or {},
-                "prev_hash": self._head,
-            }
-            entry["hash"] = compute_hash(entry)
-            line = canonical_json(entry)
-            with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+        with self._lock, self.path.open("a+b") as fh:
+            self._lock_file(fh, exclusive=True)
+            try:
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() != self._size:
+                    # Another process (or another AuditLog instance) appended since our last write.
+                    self._next_seq, self._head, self._size = self._read_head(fh)
+                entry = {
+                    "seq": self._next_seq,
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                    "event_type": event_type,
+                    "actor": actor,
+                    "payload": payload or {},
+                    "prev_hash": self._head,
+                }
+                entry["hash"] = compute_hash(entry)
+                data = (canonical_json(entry) + "\n").encode("utf-8")
+                fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            self._next_seq += 1
-            self._head = entry["hash"]
-            return entry
+                self._size = fh.tell()
+                self._next_seq += 1
+                self._head = entry["hash"]
+                return entry
+            finally:
+                self._unlock_file(fh)
 
     def read(self, limit: Optional[int] = None) -> list[dict]:
         """Return entries (most recent ``limit`` if given), oldest first."""
-        out = []
+        out: Union[list, deque] = deque(maxlen=limit) if limit else []
         with self.path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 if line.strip():
                     out.append(json.loads(line))
-        return out[-limit:] if limit else out
+        return list(out)
 
     def verify_chain(self) -> VerifyResult:
         prev = GENESIS_HASH

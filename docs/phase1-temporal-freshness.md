@@ -13,9 +13,18 @@ Reference code: `packages/duckdb-memory`, `packages/neo4j-graph`, `packages/guar
 Rules:
 1. **World change** (`upsert`): set old row `valid_to = new.valid_from`; insert new row. Old row stays believed.
 2. **Correction** (`correct`): set wrong row `tx_to = now`; insert replacement with the *same* `valid_from`, `tx_from = now`.
-3. **Idempotence**: if the current row's `content_hash` equals the incoming hash, do nothing.
-4. Rows are never updated in place except to close `valid_to` / `tx_to`; nothing is deleted.
-5. All timestamps are UTC (`TIMESTAMPTZ`).
+3. **Idempotence**: if the current row's `content_hash` equals the incoming hash, do nothing (both `upsert` and
+   `correct`).
+4. **Late-arriving facts**: an `upsert` whose `valid_from` precedes every believed version is inserted as a closed
+   interval `[valid_from, next_version.valid_from)`. A `valid_from` that falls inside an existing believed interval, or
+   equals the current row's start, is a genuine overlap and raises `TemporalConflictError` (HTTP 409): revising what
+   was true in an interval is a correction, not a world change.
+5. **One current row per entity** (`tx_to IS NULL AND valid_to IS NULL`). DuckDB has no partial unique indexes, so the
+   invariant is enforced by `entity_heads(entity_id PRIMARY KEY, version_id)`: creating the first version inserts the
+   head (the primary key stops two writers both doing so), every supersede or correction is a compare-and-swap on
+   `version_id` inside the same transaction, and losing writers retry or get `ConcurrentWriteError`.
+6. Rows are never updated in place except to close `valid_to` / `tx_to`; nothing is deleted.
+7. All timestamps are UTC (`TIMESTAMPTZ`). Raw DuckDB errors are mapped to `MemoryStoreError`.
 
 ## 2. DuckDB schema
 
@@ -39,13 +48,19 @@ CREATE TABLE IF NOT EXISTS entity_versions (
     CHECK (tx_to IS NULL OR tx_to >= tx_from)
 );
 CREATE INDEX IF NOT EXISTS idx_ev_entity ON entity_versions(entity_id, tx_to, valid_to);
+
+-- One current row per entity (see rule 5)
+CREATE TABLE IF NOT EXISTS entity_heads (
+    entity_id   VARCHAR PRIMARY KEY,
+    version_id  BIGINT NOT NULL
+);
 ```
 
 ### Queries
 
 ```sql
--- Current belief about now
-SELECT * FROM entity_versions WHERE entity_id = ? AND tx_to IS NULL AND valid_to IS NULL;
+-- Current belief about now (via the head pointer)
+SELECT v.* FROM entity_versions v JOIN entity_heads h ON h.version_id = v.version_id WHERE h.entity_id = ?;
 
 -- Bitemporal as-of: what did we believe at :tx about the state at :valid?
 SELECT * FROM entity_versions
@@ -80,11 +95,11 @@ CREATE INDEX entity_tags IF NOT EXISTS FOR (e:Entity) ON (e.tags);
 Version upsert (two statements, one transaction — `GraphClient.upsert_version`):
 
 ```cypher
-// 1. close current if content changed
+// 1. close current (valid time only; the old row stays believed) if content changed
 MATCH (:Entity {entity_id: $entity_id})-[c:CURRENT]->(old:EntityVersion)
 WHERE old.content_hash <> $content_hash
 DELETE c
-SET old.valid_to = datetime($valid_from), old.tx_to = datetime($tx_from)
+SET old.valid_to = datetime($valid_from)
 
 // 2. create the new version unless an identical current one exists
 MERGE (e:Entity {entity_id: $entity_id}) ON CREATE SET e.entity_type = $entity_type
@@ -104,8 +119,8 @@ WHERE freshness >= $min_score
 RETURN n.entity_id, n.tags, r.predicate, freshness ORDER BY freshness DESC
 ```
 
-> Status: the Cypher is written for Neo4j 5.x and unit-tested only through a fake driver; run it against a real instance
-> before relying on it. Correction semantics (`tx_to`) for Neo4j mirror DuckDB and are not yet implemented in `GraphClient`.
+> Status: the Cypher targets Neo4j 5.x and is exercised against a real `neo4j:5` by `tests/integration/test_neo4j_live.py`
+> in CI. Correction semantics (`tx_to`) and late-arriving facts are implemented in DuckDB only, not yet in `GraphClient`.
 
 ## 4. Freshness decay
 
@@ -143,4 +158,6 @@ tighten either per resource class (e.g. market data: `half_life = 1h`).
 
 ## 6. Test coverage
 `tests/test_packages.py::test_bitemporal_versions_and_asof`, `::test_duckdb_freshness_decay`,
-`tests/test_guardrails_freshness_audit.py`.
+`tests/test_review_regressions.py` (backdated upserts, overlaps, idempotent corrections, concurrent writers),
+`tests/test_api_entities.py` (as-of / history / correct over HTTP), `tests/test_guardrails_freshness_audit.py`,
+`tests/integration/test_neo4j_live.py` (live Neo4j).

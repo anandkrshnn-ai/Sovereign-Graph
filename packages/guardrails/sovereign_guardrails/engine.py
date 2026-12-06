@@ -28,7 +28,7 @@ class GuardrailEngine:
 
     def evaluate(self, request: AccessRequest, content: Optional[str] = None,
                  last_updated: Optional[datetime] = None, now: Optional[datetime] = None) -> GuardrailResult:
-        findings: list[PIIFinding] = scan_text(content) if content else []
+        findings: list[PIIFinding] = scan_text(content, packs=self.policy.pii_packs) if content else []
         fresh: Optional[FreshnessResult] = None
         if last_updated is not None:
             fresh = check_freshness(last_updated, self.freshness_config, now)

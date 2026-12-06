@@ -21,4 +21,14 @@ CREATE TABLE IF NOT EXISTS entity_versions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ev_entity ON entity_versions(entity_id, tx_to, valid_to);
+
+-- Exactly one *current* row (tx_to IS NULL AND valid_to IS NULL) per entity.
+-- DuckDB has no partial unique indexes, so the invariant is enforced by this head-pointer table:
+-- its PRIMARY KEY stops two writers from both creating a first version, and every supersede is a
+-- compare-and-swap on version_id inside the writer's transaction, so racing writers conflict
+-- instead of both inserting a current row.
+CREATE TABLE IF NOT EXISTS entity_heads (
+    entity_id       VARCHAR PRIMARY KEY,
+    version_id      BIGINT NOT NULL
+);
 """

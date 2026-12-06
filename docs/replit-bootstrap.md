@@ -8,10 +8,11 @@
 ## 2. Install dependencies
 Open the Shell tab:
 ```bash
-pip install -r requirements-replit.txt
+pip install -e .
 ```
-(`requirements-replit.txt` is the lightweight runtime set: fastapi, uvicorn, duckdb, neo4j, pydantic, python-dotenv, httpx.
-Use `requirements.txt` if you also want pytest/ruff/PyYAML.)
+This installs the runtime dependencies (fastapi, uvicorn, duckdb, neo4j, pydantic, python-dotenv, httpx; the same
+lightweight set as `requirements-replit.txt`) and makes every `sovereign_*` package importable. Use
+`pip install -e ".[dev]"` if you also want pytest, ruff, hypothesis and PyYAML.
 
 ## 3. Configure Secrets
 Open **Tools → Secrets** and add values from `.env.example`. At minimum:
@@ -20,6 +21,8 @@ Open **Tools → Secrets** and add values from `.env.example`. At minimum:
 |---|---|
 | `SOVEREIGN_API_KEY` | If set, every endpoint except `/health` requires the `X-API-Key` header. **Set this on any public Repl.** |
 | `SOVEREIGN_AUDIT_LOG` | Audit file path (default `data/audit.jsonl`) |
+| `SOVEREIGN_DUCKDB_PATH` | Entity store path (default `data/memory.duckdb`) |
+| `SOVEREIGN_PII_PACKS` | PII packs, default `US,IN` |
 | `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Optional, e.g. a Neo4j Aura instance (`neo4j+s://…`) |
 | `LOCAL_AI_BASE_URL`, `LOCAL_AI_MODEL` | Optional; Replit can't host Ollama, so leave unset or point at a tunnel you control (requires `allow_remote=True` in code) |
 
@@ -33,17 +36,22 @@ curl -X POST localhost:8000/guardrails/pii/scan -H 'content-type: application/js
      -d '{"text":"mail jane@example.com, ssn 123-45-6789"}'
 curl -X POST localhost:8000/guardrails/policy/evaluate -H 'content-type: application/json' \
      -d '{"roles":["analyst"],"resource":"ledger","resource_tags":["finance.sensitive"]}'
+curl -X POST localhost:8000/entities -H 'content-type: application/json' -H 'X-Roles: admin' \
+     -d '{"entity_id":"cust:1","entity_type":"customer","attributes":{"pan":"ABCPE1234F"}}'
+curl localhost:8000/entities/cust:1 -H 'X-Roles: analyst'      # PAN redacted for a non-privileged role
 curl localhost:8000/audit/verify
 ```
+(Add `-H "X-API-Key: $SOVEREIGN_API_KEY"` to each call if you set the secret.)
 Interactive docs: open the Repl webview and append `/docs`.
 
 ## 6. Run tests
 ```bash
-pip install -r requirements.txt && pytest -q
+pip install -e ".[dev]" && pytest -q
 ```
 
 ## Troubleshooting
-- **`ModuleNotFoundError: sovereign_guardrails`** — run from the repo root; `main.py` adds `packages/*` to `sys.path`.
+- **`ModuleNotFoundError: sovereign_guardrails`** — run `pip install -e .` from the repo root (the Run button does this).
+- **DuckDB "could not set lock" error** — only one process may open the DuckDB file; don't run with several workers.
 - **Audit log lost after redeploy** — Replit deployments have ephemeral disks; mount persistent storage or ship the
   audit head hash externally (`GET /audit/verify` → `head_hash`).
 - **Port issues** — Replit sets `PORT`; `main.py` honours it.

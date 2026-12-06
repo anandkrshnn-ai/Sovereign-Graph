@@ -1,13 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from main import create_app
+from sovereign_api import create_app
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
-    return TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl")))
+    return TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:"))
 
 
 def test_health(client):
@@ -69,7 +69,7 @@ def test_audit_tamper_detected_via_api(client, tmp_path):
 
 def test_api_key_enforced(tmp_path, monkeypatch):
     monkeypatch.setenv("SOVEREIGN_API_KEY", "s3cret")
-    c = TestClient(create_app(audit_path=str(tmp_path / "a.jsonl")))
+    c = TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:"))
     assert c.get("/health").status_code == 200
     assert c.get("/audit/verify").status_code == 401
     assert c.get("/audit/verify", headers={"X-API-Key": "s3cret"}).status_code == 200

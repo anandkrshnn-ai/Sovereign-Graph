@@ -9,12 +9,14 @@ SCHEMA_STATEMENTS = [
 ]
 
 # Version upsert is two statements run in ONE transaction (see GraphClient.upsert_version).
-# 1) Close the current version if its content differs. Params: entity_id, content_hash, valid_from, tx_from.
+# 1) Close the current version (in VALID time only) if its content differs. A change in the world does not
+#    retire the old row in transaction time -- it stays believed for its interval (same semantics as the
+#    DuckDB store). Params: entity_id, content_hash, valid_from, tx_from (tx_from kept for API stability).
 CLOSE_CURRENT = """
 MATCH (:Entity {entity_id: $entity_id})-[c:CURRENT]->(old:EntityVersion)
 WHERE old.content_hash <> $content_hash
 DELETE c
-SET old.valid_to = datetime($valid_from), old.tx_to = datetime($tx_from)
+SET old.valid_to = datetime($valid_from)
 RETURN old.version_id AS closed_version
 """
 
@@ -33,6 +35,13 @@ CREATE (v:EntityVersion {version_id: $version_id, attributes: $attributes_json, 
 CREATE (e)-[:HAS_VERSION]->(v)
 CREATE (e)-[:CURRENT]->(v)
 RETURN v.version_id AS version_id
+"""
+
+# Directed, typed relationship between two existing entities (idempotent). Params: src, dst, predicate.
+RELATE = """
+MATCH (a:Entity {entity_id: $src}), (b:Entity {entity_id: $dst})
+MERGE (a)-[r:RELATES {predicate: $predicate}]->(b)
+RETURN type(r) AS rel
 """
 
 # Freshness-ranked neighbours with a freshness floor. Parameters: entity_id, min_score, now.
