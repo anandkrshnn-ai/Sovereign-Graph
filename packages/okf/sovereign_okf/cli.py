@@ -21,7 +21,7 @@ from .compile import compile_bundle
 from .impact import diff_bundles
 from .loader import load_bundle
 from .shapes import validate as validate_shapes
-from .store import GraphStoreClient, RdfLibStore, sync
+from .store import GraphStoreClient, RdfLibStore, ShapeValidationError, sync
 
 
 def _git(root: Path, *args: str) -> str:
@@ -82,7 +82,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if not args.url:
             raise SystemExit("sync --store fuseki needs --url (the Graph Store endpoint)")
         store = GraphStoreClient(args.url)
-    result = sync(bundle, store, graph=args.graph, force=args.force, validate=not args.skip_validate)
+    try:
+        result = sync(bundle, store, graph=args.graph, force=args.force, validate=not args.skip_validate)
+    except ShapeValidationError as exc:
+        print(f"refused    : {exc.violations} SHACL violation(s); nothing was published", file=sys.stderr)
+        print(exc.report_text, file=sys.stderr)
+        print("run `sovereign-okf validate --bundle ...` for the same report", file=sys.stderr)
+        return 1
+    except Exception as exc:  # store unreachable, HTTP error from the Graph Store endpoint, ...
+        name = type(exc).__name__
+        if name.startswith(("HTTP", "Connect", "Timeout", "Request")) or isinstance(exc, OSError):
+            print(f"error      : could not publish to the store ({name}: {exc})", file=sys.stderr)
+            return 2
+        raise
     print(f"graph      : {result.graph}")
     print(f"fingerprint: {result.fingerprint[:16]}...")
     print(f"published  : {result.published} ({result.reason})")

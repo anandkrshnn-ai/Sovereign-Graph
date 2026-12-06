@@ -62,7 +62,8 @@ row, with `-p randomly` reseeding.
 projection of git and nothing else. That pair is the whole authority model.
 
 **Build.**
-- Run Fuseki (or Oxigraph) in `docker-compose.yml` next to Neo4j and Postgres.
+- Run Fuseki (or Oxigraph) in `docker-compose.yml` next to Neo4j and Postgres. **Current gap:** `GraphStoreClient` is
+  so far tested only against mocked HTTP responses, never a live server, so this job is what first proves it.
 - Add a CI job: `validate` → `sync --store fuseki --url $FUSEKI/data` → a SPARQL
   assertion that the graph holds the expected concept count.
 - Fix UPI precision: the detector has no PSP allowlist, so `team@internal` is a

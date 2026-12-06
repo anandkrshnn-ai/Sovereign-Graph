@@ -20,6 +20,8 @@ a Neo4j outage can never corrupt the semantic layer.
 """
 from __future__ import annotations
 
+import contextlib
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Protocol
@@ -70,13 +72,15 @@ class RdfLibStore:
         self.path = path
         self.dataset = rdflib.Dataset()
         if path and Path(path).exists():
-            self.dataset.parse(path, format="trig")
+            with _quiet_rdflib_internals():
+                self.dataset.parse(path, format="trig")
 
     def _flush(self) -> None:
         if self.path:
             target = Path(self.path)
             target.parent.mkdir(parents=True, exist_ok=True)
-            self.dataset.serialize(destination=str(target), format="trig")
+            with _quiet_rdflib_internals():
+                self.dataset.serialize(destination=str(target), format="trig")
 
     def put_graph(self, graph: str, turtle: str) -> None:
         parsed = self._rdflib.Graph()
@@ -165,6 +169,30 @@ def stored_fingerprint(store: TripleStore, graph: str) -> Optional[str]:
     return str(rows[0][0]) if rows else None
 
 
+class ShapeValidationError(ValueError):
+    """Raised by :func:`sync` when the compiled bundle does not conform to the OKF shapes."""
+
+    def __init__(self, violations: int, report_text: str) -> None:
+        self.violations = violations
+        self.report_text = report_text
+        super().__init__(f"bundle does not conform to the OKF shapes "
+                         f"({violations} violation(s)):\n{report_text}")
+
+
+@contextlib.contextmanager
+def _quiet_rdflib_internals():
+    """Silence DeprecationWarnings raised *inside* rdflib's own Dataset parse/serialize.
+
+    rdflib 7.x routes ``Dataset.parse``/``serialize`` through ``ConjunctiveGraph`` and
+    ``Dataset.default_context`` internally and warns about its own code; our calls use the
+    recommended ``Dataset`` API. Only warnings attributed to rdflib modules are filtered, so a
+    deprecation in this package still surfaces.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"rdflib(\.|$)")
+        yield
+
+
 def sync(bundle: Bundle, store: TripleStore, *, graph: Optional[str] = None,
          force: bool = False, validate: bool = True) -> SyncResult:
     """Publish the bundle to ``store`` if — and only if — its fingerprint changed.
@@ -186,8 +214,7 @@ def sync(bundle: Bundle, store: TripleStore, *, graph: Optional[str] = None,
         else:
             validated = result.conforms
             if not result.conforms:
-                raise ValueError(f"bundle does not conform to the OKF shapes "
-                                 f"({result.violations} violation(s)):\n{result.report_text}")
+                raise ShapeValidationError(result.violations, result.report_text)
 
     current = stored_fingerprint(store, target)
     if current == fingerprint and not force:

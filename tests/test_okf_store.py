@@ -170,3 +170,34 @@ def test_cli_sync_writes_a_persistent_store(tmp_path, capsys):
     assert "published  : True" in capsys.readouterr().out
     cli_main(["sync", "--bundle", str(BUNDLE), "--path", str(store)])
     assert "already holds this fingerprint" in capsys.readouterr().out
+
+
+def test_cli_sync_refuses_invalid_bundle_cleanly(tmp_path, capsys):
+    import shutil
+
+    from sovereign_okf.cli import main
+
+    bundle = tmp_path / "bad_bundle"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "demo" / "bundles" / "acme_retail", bundle)
+    concept = bundle / "metrics" / "revenue.md"
+    concept.write_text(concept.read_text().replace("status: stable", "status: shipped", 1))
+    store_path = tmp_path / "store.trig"
+
+    code = main(["sync", "--bundle", str(bundle), "--path", str(store_path)])
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "nothing was published" in err
+    assert "Traceback" not in err
+    assert not store_path.exists()
+
+
+def test_store_roundtrip_emits_no_deprecation_warnings(tmp_path):
+    import warnings
+
+    store_path = tmp_path / "s.trig"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        store = RdfLibStore(str(store_path))
+        store.put_graph("urn:sg:t", "<urn:a> <urn:b> <urn:c> .")
+        RdfLibStore(str(store_path))

@@ -70,6 +70,12 @@ this page wins. Last reviewed for v0.2.0.
   it in prose). A clean impact report means "no linked dependent changed", not "nothing depends on this concept".
   Link or list every real dependency in `sources` to make the report complete.
 
+## Triple-store publishing
+- **The Graph Store HTTP client is only tested against mocked responses.** `sync --store fuseki` speaks the SPARQL 1.1
+  Graph Store HTTP Protocol, but no test has run it against a live Fuseki, GraphDB, Stardog or Blazegraph server yet;
+  CI exercises only the in-process rdflib store. Expect endpoint-specific differences (authentication, content
+  negotiation, named-graph parameters) until a live-server job lands (runbook, Stage 2).
+
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.
