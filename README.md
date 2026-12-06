@@ -105,6 +105,48 @@ enforced rather than merely recorded — six decisions, one hash chain, no netwo
    audit chain: valid=True  entries=6
 ```
 
+### Compile it, and see what a change breaks
+
+The bundle in git is the source of truth; Turtle is a generated artefact. Compilation is deterministic, so CI can diff it.
+
+```bash
+python -m sovereign_okf.cli compile --bundle demo/bundles/acme_retail --out build/acme.ttl
+# 9 concepts -> build/acme.ttl (174 lines, fingerprint 0276c0c7cb22)
+```
+
+The output is real Turtle — 163 triples for the sample bundle, parseable by any store, with the governance fields intact, so
+trust and freshness are queryable in SPARQL rather than only in Python:
+
+```sparql
+PREFIX sg: <urn:sg:vocab:>
+SELECT ?id ?trust WHERE { ?c sg:conceptId ?id ; sg:trustTier ?trust }
+```
+
+An ontology change is a breaking change for everything downstream, and a Git diff does not show that. Every ontology PR
+should carry an impact report:
+
+```bash
+python -m sovereign_okf.cli impact --old demo/bundles/acme_retail --new path/to/edited --fail-on-breaking
+```
+
+```
+## Ontology impact report
+
+`0276c0c7cb22` → `0bc8259da2cf` · 4 concept(s) changed · **2 breaking** · 1 warning(s)
+
+### 🛑 `metrics/gross-margin` — modified
+Affects 3 dependent concept(s): `metrics/gross-margin-legacy`, `policies/margin-standard`, `policies/revenue-recognition`.
+- `status`: `stable` → `deprecated` — deprecation removes the concept from current use
+
+### 🛑 `tables/orders` — modified
+Affects 3 dependent concept(s): `computations/revenue-ytd`, `metrics/refund-rate`, `policies/revenue-recognition`.
+- `tags`: `['orders', 'revenue', 'sales']` → `['orders', 'sales']` — classification drives policy; removed: ['revenue']
+```
+
+`--fail-on-breaking` exits 1, so a CI job can gate the merge. `--base origin/main` reads the previous version straight out of
+git instead of needing a second checkout. Dependents are found through markdown links and `sources` entries, and the report
+is deliberately conservative: an unknown dependent is reported as affected, never assumed safe.
+
 ## Quick start — local
 ```bash
 git clone https://github.com/anandkrshnn-ai/Sovereign-Graph.git && cd Sovereign-Graph

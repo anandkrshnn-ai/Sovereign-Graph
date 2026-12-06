@@ -14,11 +14,15 @@ decision.
 
 Spec: https://github.com/GoogleCloudPlatform/open-knowledge-format
 """
+from .compile import compile_bundle, concept_iri
 from .enforce import Decision, Intent, OKFGuard, TrustTier, Verdict
+from .impact import ChangeKind, ConceptChange, ImpactReport, Severity, diff_bundles
 from .loader import Bundle, Concept, load_bundle
 
 __version__ = "0.1.0"
 __all__ = [
     "Bundle", "Concept", "load_bundle",
     "OKFGuard", "Verdict", "Decision", "Intent", "TrustTier",
+    "compile_bundle", "concept_iri",
+    "diff_bundles", "ImpactReport", "ConceptChange", "ChangeKind", "Severity",
 ]

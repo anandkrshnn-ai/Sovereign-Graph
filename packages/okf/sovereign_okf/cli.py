@@ -1,0 +1,117 @@
+"""Command line: `python -m sovereign_okf <command>`.
+
+    compile --bundle demo/bundles/acme_retail --out build/acme.ttl
+    impact  --new demo/bundles/acme_retail --base HEAD
+    impact  --old old/ --new new/ --format json
+
+``impact --base <rev>`` reads the previous version straight out of git, which is
+what a CI job wants: the PR's base revision against the working tree.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+from .compile import compile_bundle
+from .impact import diff_bundles
+from .loader import load_bundle
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True,
+                          capture_output=True, text=True).stdout
+
+
+def load_bundle_at_rev(bundle_path: Path, rev: str) -> "object":
+    """Materialise a bundle as it existed at ``rev`` and load it."""
+    bundle_path = bundle_path.resolve()
+    repo = Path(_git(bundle_path, "rev-parse", "--show-toplevel").strip())
+    try:
+        prefix = bundle_path.relative_to(repo).as_posix()
+    except ValueError:
+        prefix = "."
+    paths = [p for p in _git(repo, "ls-tree", "-r", "--name-only", rev, "--", prefix).splitlines()
+             if p.endswith(".md")]
+    if not paths:
+        raise SystemExit(f"no OKF concepts found at {rev}:{prefix}")
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / bundle_path.name
+        for path in paths:
+            rel = Path(path).relative_to(prefix)
+            dest = target / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(_git(repo, "show", f"{rev}:{path}"), encoding="utf-8")
+        return load_bundle(target)
+
+
+def cmd_compile(args: argparse.Namespace) -> int:
+    bundle = load_bundle(args.bundle)
+    turtle = compile_bundle(bundle, bundle_name=args.name)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(turtle, encoding="utf-8")
+        print(f"{len(bundle)} concepts -> {out} ({len(turtle.splitlines())} lines, "
+              f"fingerprint {bundle.fingerprint()[:12]})")
+    else:
+        sys.stdout.write(turtle)
+    return 0
+
+
+def cmd_impact(args: argparse.Namespace) -> int:
+    new = load_bundle(args.new)
+    if args.base:
+        old = load_bundle_at_rev(Path(args.new), args.base)
+    elif args.old:
+        old = load_bundle(args.old)
+    else:
+        raise SystemExit("impact needs --old <dir> or --base <git-rev>")
+
+    report = diff_bundles(old, new)
+    rendered = json.dumps(report.to_dict(), indent=2) if args.format == "json" else report.to_markdown()
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered, encoding="utf-8")
+        print(f"impact report -> {out}")
+    else:
+        sys.stdout.write(rendered)
+
+    # Exit non-zero on breaking changes so a CI job can gate the merge.
+    return 1 if (report.breaking and args.fail_on_breaking) else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="sovereign-okf", description="Compile and audit OKF bundles.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("compile", help="render a bundle as Turtle")
+    p.add_argument("--bundle", required=True)
+    p.add_argument("--out", default=None, help="write to a file instead of stdout")
+    p.add_argument("--name", default=None, help="bundle name used in IRIs (default: directory name)")
+    p.set_defaults(func=cmd_compile)
+
+    p = sub.add_parser("impact", help="report what an ontology change breaks")
+    p.add_argument("--new", required=True)
+    p.add_argument("--old", default=None)
+    p.add_argument("--base", default=None, help="git revision to compare against, e.g. HEAD or origin/main")
+    p.add_argument("--format", choices=["md", "json"], default="md")
+    p.add_argument("--out", default=None)
+    p.add_argument("--fail-on-breaking", action="store_true", default=False,
+                   help="exit 1 when the change is breaking (for CI)")
+    p.set_defaults(func=cmd_impact)
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

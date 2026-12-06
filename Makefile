@@ -1,4 +1,4 @@
-.PHONY: help test lint bench bench-update demo install
+.PHONY: help test lint bench bench-update demo compile impact install
 
 help:
 	@echo "make test    run the pytest suite"
@@ -6,6 +6,8 @@ help:
 	@echo "make bench   reproduce every number in the README (~10s, CPU only; prints, writes nothing)"
 	@echo "make bench-update   rerun and overwrite bench/results.md and bench/results.json"
 	@echo "make demo    enforce the OKF sample bundle: six refusals"
+	@echo "make compile render the OKF bundle as Turtle (build/acme.ttl)"
+	@echo "make impact  show what a sample ontology change breaks"
 
 test:
 	python -m pytest -q
@@ -21,3 +23,9 @@ bench-update:
 
 demo:
 	python demo/okf_refusals.py
+
+compile:
+	python -m sovereign_okf.cli compile --bundle demo/bundles/acme_retail --out build/acme.ttl
+
+impact:
+	python -m sovereign_okf.cli impact --old demo/bundles/acme_retail --new demo/bundles/acme_retail

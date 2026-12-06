@@ -29,6 +29,10 @@ jobs:
         run: python bench/run.py
       - name: Enforce the OKF sample bundle
         run: python demo/okf_refusals.py
+      - name: Compile the OKF bundle to Turtle
+        run: |
+          python -m sovereign_okf.cli compile --bundle demo/bundles/acme_retail --out build/acme.ttl
+          test -s build/acme.ttl
 
   neo4j-integration:
     runs-on: ubuntu-latest
