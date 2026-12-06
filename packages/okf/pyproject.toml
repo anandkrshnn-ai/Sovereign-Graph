@@ -1,0 +1,9 @@
+[project]
+name = "sovereign-okf"
+version = "0.1.0"
+description = "Enforcement runtime for the Open Knowledge Format (OKF v0.2)"
+requires-python = ">=3.10"
+dependencies = ["pyyaml>=6.0", "sovereign-guardrails"]
+
+[tool.setuptools.packages.find]
+include = ["sovereign_okf*"]

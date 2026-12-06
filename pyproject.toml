@@ -38,6 +38,7 @@ packages = [
   "sovereign_neo4j_graph",
   "sovereign_osi_adapter",
   "sovereign_local_ai_bridge",
+  "sovereign_okf",
 ]
 
 [tool.setuptools.package-dir]
@@ -47,6 +48,7 @@ sovereign_duckdb_memory = "packages/duckdb-memory/sovereign_duckdb_memory"
 sovereign_neo4j_graph = "packages/neo4j-graph/sovereign_neo4j_graph"
 sovereign_osi_adapter = "packages/osi-adapter/sovereign_osi_adapter"
 sovereign_local_ai_bridge = "packages/local-ai-bridge/sovereign_local_ai_bridge"
+sovereign_okf = "packages/okf/sovereign_okf"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -71,4 +73,5 @@ known-first-party = [
   "sovereign_neo4j_graph",
   "sovereign_osi_adapter",
   "sovereign_local_ai_bridge",
+  "sovereign_okf",
 ]
