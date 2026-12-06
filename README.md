@@ -49,6 +49,8 @@ what is built (✅), partial (🟡) and roadmap (🗺).
 ## Numbers
 
 Reproduce all of this with `make bench` (CPU only, ~10 s, no network). Full table and methodology: [bench/run.py](bench/run.py).
+The PII precision/recall figures are deterministic and reproduce exactly on any machine; the latency and throughput
+figures are wall-clock timings and vary widely with hardware and disk (see the note below the table).
 
 PII detection on 2,100 labelled strings — 200 per identifier type plus 700 adversarial near-misses — against a naive
 regex baseline with no structural or checksum validation:
@@ -64,8 +66,12 @@ regex baseline with no structural or checksum validation:
 | Email | 1.000 | **1.000** | 1.000 |
 | **All** | **0.744** | **0.948** | **1.000** |
 
-482 false positives → 77 (84% fewer). Policy evaluation p50 **0.07 ms**; 5,000 audit entries append at ~200/s (fsync per
-entry) and verify in ~0.4 s.
+482 false positives → 77 (84% fewer).
+
+Timings are **machine-dependent** — treat them as an order of magnitude, not a spec. On the reference run committed in
+[bench/results.md](bench/results.md), policy evaluation p50 was 0.07 ms (p99 4.7 ms) and 5,000 audit entries appended at
+~200/s (fsync per entry) and verified in ~0.5 s. A faster Linux host measured p99 0.02 ms and ~7,000 appends/s on the
+same code. `make bench` prints your own numbers; `make bench-update` overwrites the committed results.
 
 Two numbers worth reading as findings rather than marketing:
 

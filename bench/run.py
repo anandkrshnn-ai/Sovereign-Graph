@@ -271,7 +271,16 @@ def bench_audit(n: int = 5000) -> dict[str, float]:
             "verify_per_s": n / verify_s}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import platform
+
+    parser = argparse.ArgumentParser(description="Reproduce the README benchmark numbers.")
+    parser.add_argument("--write", action="store_true",
+                        help="overwrite bench/results.md and bench/results.json (off by default so CI and casual "
+                             "runs never rewrite the committed results)")
+    args = parser.parse_args(argv)
+
     items = build_corpus()
     naive = score(items, detect_naive)
     validated = score(items, detect_validated)
@@ -297,6 +306,8 @@ def main() -> int:
         + (", ".join(f"{k}={int(v['fp'])}" for k, v in sorted(validated.items()) if v["fp"]) or "none"))
     add(f"missed identifiers: naive {int(na['fn'])} -> validated {int(va['fn'])}")
     add("")
+    add("timings below are machine-dependent (wall clock on this host, audit appends fsync per entry):")
+    add(f"  host: {platform.system()} {platform.machine()}, Python {platform.python_version()}")
     add(f"policy: p50 {policy['p50_ms']:.3f} ms, p99 {policy['p99_ms']:.3f} ms over {policy['n']} evaluations")
     add(f"audit: {audit['entries']} entries, append {audit['append_per_s']:.0f}/s, "
         f"verify {audit['verify_s']:.2f} s ({audit['verify_per_s']:.0f} entries/s)")
@@ -304,11 +315,18 @@ def main() -> int:
     report = "\n".join(lines)
     print(report)
 
+    if not args.write:
+        print("\n(results not written; pass --write to update bench/results.md and bench/results.json)")
+        return 0
+
     out = ROOT / "bench" / "results.md"
     out.parent.mkdir(exist_ok=True)
     out.write_text("# Benchmark results\n\n```\n" + report + "\n```\n", encoding="utf-8")
     (ROOT / "bench" / "results.json").write_text(
-        json.dumps({"naive": na, "validated": va, "policy": policy, "audit": audit}, indent=2), encoding="utf-8")
+        json.dumps({"naive": na, "validated": va, "policy": policy, "audit": audit,
+                    "host": {"system": platform.system(), "machine": platform.machine(),
+                             "python": platform.python_version()},
+                    "timings_note": "machine-dependent; PII precision/recall is deterministic"}, indent=2), encoding="utf-8")
     return 0
 
 

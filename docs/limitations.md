@@ -13,6 +13,18 @@ this page wins. Last reviewed for v0.2.0.
   linked to a person; tune packs and policy to your context.
 - **PII does not block ingestion.** Writes record which PII types were present; protection is applied on reads
   (policy + redaction). Anyone with direct access to the DuckDB file sees raw values. There is no encryption at rest.
+- **Known false-positive hot spots (from `make bench`).** On the synthetic 2,100-string corpus, UPI detection has
+  precision 0.781 (56 false positives: any `handle@word` matches, e.g. `team@internal`, because there is no PSP
+  allowlist yet) and Aadhaar has precision 0.909 (20 false positives: 12-digit business identifiers that happen to pass
+  Verhoeff, which only context can rule out). Recall is 1.000 for every type on that corpus, but the corpus is
+  generated, not real enterprise data.
+
+## Benchmarks
+- **The corpus is synthetic.** `bench/run.py` generates it, so precision/recall measure the detectors against that
+  generator's distribution, not against real Indian enterprise data.
+- **Timings are machine-dependent.** Policy latency and audit append/verify throughput are wall-clock measurements and
+  have varied by more than 30x between hosts on the same code (audit appends ~200/s vs ~7,000/s). Quote them as
+  indicative only, with the host they came from.
 
 ## Audit log
 - **Tamper-evident, not tamper-proof.** The hash chain detects edits, deletions, insertions and reordering. It cannot
