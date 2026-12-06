@@ -26,6 +26,7 @@ dev = [
   "ruff>=0.4",
   "hypothesis>=6.100",
   "PyYAML>=6.0",
+  "rdflib>=7.0",
 ]
 
 # The monorepo keeps each package under packages/<name>/sovereign_<name>/. Map every import

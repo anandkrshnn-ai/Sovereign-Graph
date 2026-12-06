@@ -62,6 +62,14 @@ this page wins. Last reviewed for v0.2.0.
 - `check_answerable` reasons about joinability and certification only; it does not check data overlap, fan-out or
   metric grain.
 
+## Ontology impact report
+- **Dependencies are found only through markdown links and `sources` entries.** A concept that references another
+  only in prose or inside embedded SQL is not counted as a dependent. In the sample bundle, deprecating
+  `tables/orders` flags `computations/revenue-ytd` and `policies/revenue-recognition`, but not
+  `computations/gross-margin-period` (which queries the orders table in its SQL) or `metrics/revenue` (which describes
+  it in prose). A clean impact report means "no linked dependent changed", not "nothing depends on this concept".
+  Link or list every real dependency in `sources` to make the report complete.
+
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.
