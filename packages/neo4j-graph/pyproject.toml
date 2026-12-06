@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sovereign-neo4j-graph"
+version = "0.1.0"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = ["neo4j>=5.20"]
+
+[tool.setuptools]
+packages = ["sovereign_neo4j_graph"]

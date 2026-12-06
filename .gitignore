@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+
+# Secrets / local state
+.env
+.env.*
+!.env.example
+data/
+*.duckdb
+*.duckdb.wal
+*.jsonl
+
+# Replit / editor
+.upm/
+.cache/
+.config/
+.pythonlibs/
+.idea/
+.vscode/
+.DS_Store
