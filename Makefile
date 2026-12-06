@@ -1,4 +1,4 @@
-.PHONY: help test lint bench bench-update demo compile impact validate sync install
+.PHONY: help test lint bench bench-update demo compile impact validate sync pr-check install
 
 help:
 	@echo "make test    run the pytest suite"
@@ -10,6 +10,7 @@ help:
 	@echo "make impact  show what a sample ontology change breaks"
 	@echo "make validate check the bundle against the OKF SHACL shapes"
 	@echo "make sync    publish the bundle to a local store (idempotent)"
+	@echo "make pr-check  what the ontology PR workflow runs: validate + impact vs $(BASE)"
 
 test:
 	python -m pytest -q
@@ -37,3 +38,9 @@ validate:
 
 sync:
 	python -m sovereign_okf.cli sync --bundle demo/bundles/acme_retail --path build/store.trig
+
+BASE ?= origin/main
+
+pr-check:
+	python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
+	python -m sovereign_okf.cli impact --new demo/bundles/acme_retail --base $(BASE) --fail-on-breaking

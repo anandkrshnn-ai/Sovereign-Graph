@@ -53,7 +53,7 @@ happened to run next.
 - `test_many_app_instances_do_not_leak_threads` asserts the thread count does not
   grow across 30 app lifecycles, so this cannot come back silently.
 
-**Result.** `pytest -q` → 182 passed, 3 skipped, in 37 s (was a crash).
+**Result.** `pytest -q` → 187 passed, 3 skipped (was a crash).
 
 **Still worth doing.** Add `pytest-randomly` so a future order dependence fails
 loudly instead of hiding.
@@ -96,6 +96,12 @@ removed in the PR), validates each proposed bundle, runs
 uploads it as an artefact and fails the job on a breaking change. A brand-new
 bundle is compared against an empty baseline (additions are informational). Fork
 PRs skip the comment (read-only token) and still get the artefact.
+
+You can run the same gate before pushing: `make pr-check` (validate + impact vs
+`$(BASE)`, default `origin/main`). To see both outcomes end to end,
+`scripts/demo-ontology-pr.sh` builds two throwaway branches — one non-breaking
+that should pass, one deliberately breaking that should fail — and prints the
+`git push` / `gh pr create` commands. Nothing is pushed by the script.
 
 **Left.**
 - `CODEOWNERS` per domain: `bundles/marketing/** @marketing-steward`,
