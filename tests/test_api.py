@@ -7,7 +7,8 @@ from sovereign_api import create_app
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
-    return TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:"))
+    with TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:")) as client:
+        yield client
 
 
 def test_health(client):
@@ -69,7 +70,23 @@ def test_audit_tamper_detected_via_api(client, tmp_path):
 
 def test_api_key_enforced(tmp_path, monkeypatch):
     monkeypatch.setenv("SOVEREIGN_API_KEY", "s3cret")
-    c = TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:"))
-    assert c.get("/health").status_code == 200
-    assert c.get("/audit/verify").status_code == 401
-    assert c.get("/audit/verify", headers={"X-API-Key": "s3cret"}).status_code == 200
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as c:
+        assert c.get("/health").status_code == 200
+        assert c.get("/audit/verify").status_code == 401
+        assert c.get("/audit/verify", headers={"X-API-Key": "s3cret"}).status_code == 200
+
+
+def test_many_app_instances_do_not_leak_threads(tmp_path):
+    """Regression: an unclosed TestClient leaves a portal thread behind.
+
+    Before the lifespan hook and the `with TestClient(...)` fixtures, a full run
+    exhausted the process thread budget and failed with `RuntimeError: can't
+    start new thread` in whichever test happened to run next.
+    """
+    import threading
+
+    before = threading.active_count()
+    for i in range(30):
+        with TestClient(create_app(audit_path=str(tmp_path / f"a{i}.jsonl"), db_path=":memory:")) as c:
+            assert c.get("/health").status_code == 200
+    assert threading.active_count() <= before + 2, f"threads grew from {before} to {threading.active_count()}"

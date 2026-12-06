@@ -1,0 +1,67 @@
+name: Ontology PR
+
+# An ontology change is a breaking change for everything downstream, and a Git
+# diff does not show that. This workflow puts the impact report on the PR and
+# blocks the merge when the change is breaking.
+#
+# Only runs when an OKF bundle changes, so ordinary code PRs are untouched.
+
+on:
+  pull_request:
+    paths:
+      - "demo/bundles/**"
+      - "bundles/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # --base needs the base revision in history
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Validate the proposed bundle
+        run: python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
+
+      - name: Impact report
+        id: impact
+        continue-on-error: true
+        run: |
+          python -m sovereign_okf.cli impact \
+            --new demo/bundles/acme_retail \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --format md --out impact.md --fail-on-breaking
+
+      - name: Comment on the pull request
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file impact.md
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ontology-impact
+          path: impact.md
+          if-no-files-found: warn
+
+      - name: Fail on a breaking change
+        if: steps.impact.outcome == 'failure'
+        run: |
+          echo "::error::Breaking ontology change. The impact report is on this PR; add a migration note or revert."
+          exit 1

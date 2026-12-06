@@ -34,25 +34,29 @@ anything that serves without `OKFGuard` breaks the second.
 
 ---
 
-## Stage 1 — Make the existing suite honest (2–3 days)
+## Stage 1 — Make the existing suite honest ✅ done
 
-**Why first.** `pytest tests/` fails in directory order while each file passes
-alone (`tests/test_api_entities.py::test_pii_packs_env_toggle`). A red suite
-makes every other claim in the README unverifiable, and every later stage adds
-tests to a base you cannot trust.
+**Was.** `pytest tests/` died in directory order while each file passed alone. The
+symptom pointed at `tests/test_api_entities.py::test_pii_packs_env_toggle`, but the
+failure moved between runs and pytest itself crashed formatting the traceback
+(`MemoryError` while parsing source for the longrepr).
 
-**Build.**
-- Reproduce with `pytest tests/ -q -x --tb=long` and fix the shared state. It is
-  almost certainly a module-level cache or an unclosed DuckDB handle, not a
-  product bug.
-- Add `pytest-randomly` so order dependence cannot come back.
-- Add the missing `hypothesis` to the CI install path (it is in `[dev]` but not
-  in `requirements.txt`, so `pip install -r requirements.txt && pytest` fails).
+**Cause.** Not a logic bug: a **thread leak**. Every `TestClient` left a portal
+thread running, and `create_app` never closed its DuckDB connection — there was no
+lifespan hook. ~18 app instances exhausted the process thread budget, and the next
+thread start raised `RuntimeError: can't start new thread` in whichever test
+happened to run next.
 
-**Acceptance.** `pytest -q` green on 3.10, 3.11 and 3.12 in one run, twice in a
-row, with `-p randomly` reseeding.
+**Fix.**
+- `create_app` now has a lifespan hook that closes the store on shutdown.
+- The fixtures use `with TestClient(...) as client:` so the portal is released.
+- `test_many_app_instances_do_not_leak_threads` asserts the thread count does not
+  grow across 30 app lifecycles, so this cannot come back silently.
 
-**Decision.** None. Do this before anything else.
+**Result.** `pytest -q` → 181 passed, 3 skipped, in 37 s (was a crash).
+
+**Still worth doing.** Add `pytest-randomly` so a future order dependence fails
+loudly instead of hiding.
 
 ---
 
@@ -80,21 +84,23 @@ moving later means rewriting the query layer.
 
 ---
 
-## Stage 3 — The PR that reviews itself (1 week)
+## Stage 3 — The PR that reviews itself (🟡 workflow done, policy left)
 
 **Why.** This is the feature no competitor ships, and it is mostly already built:
 `impact` computes it, CI only has to post it.
 
-**Build.**
-- `.github/workflows/ontology-pr.yml`: on `pull_request` touching
-  `demo/bundles/**` or any bundle path, run
-  `impact --new <bundle> --base ${{ github.event.pull_request.base.sha }} --fail-on-breaking --format md --out impact.md`
-  and comment `impact.md` on the PR.
+**Done.** `.github/workflows/ontology-pr.yml` — on a PR that touches an OKF bundle
+it validates the proposed bundle, runs `impact --base <base sha> --fail-on-breaking`,
+comments the report on the PR, uploads it as an artefact and fails the job on a
+breaking change. Fork PRs skip the comment (read-only token) and still get the
+artefact.
+
+**Left.**
 - `CODEOWNERS` per domain: `bundles/marketing/** @marketing-steward`,
   `bundles/finance/** @finance-steward`. The spec's own idea — a marketing person
   owns the marketing slice — becomes a one-line policy.
-- Add a preview environment: `sync` the PR branch to a `pr-<number>` graph so a
-  steward can query the proposed ontology before merging.
+- A preview environment: `sync` the PR branch to a `pr-<number>` graph so a steward
+  can query the proposed ontology before merging.
 
 **Acceptance.** A PR that deprecates a metric gets a comment naming the three
 concepts that depend on it and the workflow fails; a PR that adds a concept

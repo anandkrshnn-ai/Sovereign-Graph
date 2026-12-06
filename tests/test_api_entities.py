@@ -15,7 +15,8 @@ AADHAAR = "49183750264" + str(verhoeff_check_digit("49183750264"))
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
     monkeypatch.delenv("SOVEREIGN_PII_PACKS", raising=False)
-    return TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:"))
+    with TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:")) as client:
+        yield client
 
 
 def put(client, headers=ADMIN, **kw):
@@ -134,12 +135,12 @@ def test_validation_errors(client):
 
 def test_pii_packs_env_toggle(tmp_path, monkeypatch):
     monkeypatch.setenv("SOVEREIGN_PII_PACKS", "US")
-    c = TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:"))
-    r = c.post("/guardrails/pii/scan", json={"text": f"id {AADHAAR}"})
-    assert all(f["type"] != "aadhaar" for f in r.json()["findings"])
-    r = c.post("/guardrails/pii/scan", json={"text": f"id {AADHAAR}", "packs": ["IN"]})
-    assert [f["type"] for f in r.json()["findings"]] == ["aadhaar"]
-    assert c.post("/guardrails/pii/scan", json={"text": "x", "packs": ["EU"]}).status_code == 422
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as c:
+        r = c.post("/guardrails/pii/scan", json={"text": f"id {AADHAAR}"})
+        assert all(f["type"] != "aadhaar" for f in r.json()["findings"])
+        r = c.post("/guardrails/pii/scan", json={"text": f"id {AADHAAR}", "packs": ["IN"]})
+        assert [f["type"] for f in r.json()["findings"]] == ["aadhaar"]
+        assert c.post("/guardrails/pii/scan", json={"text": "x", "packs": ["EU"]}).status_code == 422
 
 
 def test_semantic_check_answerable(client):

@@ -16,6 +16,7 @@ Caller identity comes from ``X-Subject`` and ``X-Roles`` (comma-separated) heade
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -171,8 +172,23 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
         if expected and x_api_key != expected:
             raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        """Close the store on shutdown.
+
+        Without this, every app instance leaks a DuckDB connection (and, in tests,
+        a portal thread). Enough leaked connections exhaust the process's thread
+        budget and the failure surfaces far from the cause -- see
+        tests/test_api_entities.py::test_pii_packs_env_toggle.
+        """
+        try:
+            yield
+        finally:
+            store.close()
+
     app = FastAPI(title="Sovereign Graph", version=__version__,
-                  description="Governance and audit plane for AI agents that read enterprise data")
+                  description="Governance and audit plane for AI agents that read enterprise data",
+                  lifespan=lifespan)
     app.state.audit = audit
     app.state.store = store
     secured = [Depends(require_key)]
