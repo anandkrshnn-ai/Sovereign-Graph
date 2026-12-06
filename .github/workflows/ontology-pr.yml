@@ -34,20 +34,74 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Validate the proposed bundle
-        run: python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
+      - name: Discover OKF bundles
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          {
+            for d in demo/bundles/* bundles/*; do
+              [ -d "$d" ] || continue
+              if find "$d" -type f -name '*.md' -print -quit | grep -q .; then
+                printf '%s\n' "$d"
+              fi
+            done
+            git ls-tree -d --name-only "$BASE_SHA" -- demo/bundles/ bundles/ 2>/dev/null || true
+          } | sed 's#/$##' | sort -u > "$RUNNER_TEMP/okf-bundles.txt"
+          if [ ! -s "$RUNNER_TEMP/okf-bundles.txt" ]; then
+            echo "No OKF bundles found in the working tree or at $BASE_SHA"
+            exit 1
+          fi
+          echo "Bundles:"
+          cat "$RUNNER_TEMP/okf-bundles.txt"
+
+      - name: Validate the proposed bundles
+        run: |
+          set -euo pipefail
+          while IFS= read -r bundle; do
+            if [ -d "$bundle" ]; then
+              python -m sovereign_okf.cli validate --bundle "$bundle"
+            else
+              echo "Skipping validate for removed bundle $bundle"
+            fi
+          done < "$RUNNER_TEMP/okf-bundles.txt"
 
       - name: Impact report
         id: impact
         continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python -m sovereign_okf.cli impact \
-            --new demo/bundles/acme_retail \
-            --base "${{ github.event.pull_request.base.sha }}" \
-            --format md --out impact.md --fail-on-breaking
+          set -euo pipefail
+          : > impact.md
+          rc=0
+          while IFS= read -r bundle; do
+            {
+              echo
+              echo "# \`$bundle\`"
+              echo
+            } >> impact.md
+            part="impact-$(echo "$bundle" | tr '/ ' '__').md"
+            set +e
+            python -m sovereign_okf.cli impact \
+              --new "$bundle" \
+              --base "$BASE_SHA" \
+              --format md --out "$part" --fail-on-breaking
+            ir=$?
+            set -e
+            if [ -f "$part" ]; then
+              cat "$part" >> impact.md
+            else
+              echo "Could not produce an impact report for \`$bundle\` (exit $ir)." >> impact.md
+            fi
+            if [ "$ir" -ne 0 ]; then
+              rc=$ir
+            fi
+          done < "$RUNNER_TEMP/okf-bundles.txt"
+          exit "$rc"
 
       - name: Comment on the pull request
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('impact.md') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh pr comment "${{ github.event.pull_request.number }}" --body-file impact.md
@@ -61,7 +115,11 @@ jobs:
           if-no-files-found: warn
 
       - name: Fail on a breaking change
-        if: steps.impact.outcome == 'failure'
+        if: always() && steps.impact.outcome == 'failure'
         run: |
-          echo "::error::Breaking ontology change. The impact report is on this PR; add a migration note or revert."
+          if [ -f impact.md ] && grep -E '\*\*[1-9][0-9]* breaking\*\*' impact.md; then
+            echo "::error::Breaking ontology change. The impact report is on this PR; add a migration note or revert."
+            exit 1
+          fi
+          echo "::error::Could not produce a complete ontology impact report. See the Impact report step."
           exit 1

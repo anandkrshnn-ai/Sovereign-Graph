@@ -53,7 +53,7 @@ happened to run next.
 - `test_many_app_instances_do_not_leak_threads` asserts the thread count does not
   grow across 30 app lifecycles, so this cannot come back silently.
 
-**Result.** `pytest -q` → 181 passed, 3 skipped, in 37 s (was a crash).
+**Result.** `pytest -q` → 182 passed, 3 skipped, in 37 s (was a crash).
 
 **Still worth doing.** Add `pytest-randomly` so a future order dependence fails
 loudly instead of hiding.
@@ -90,10 +90,12 @@ moving later means rewriting the query layer.
 `impact` computes it, CI only has to post it.
 
 **Done.** `.github/workflows/ontology-pr.yml` — on a PR that touches an OKF bundle
-it validates the proposed bundle, runs `impact --base <base sha> --fail-on-breaking`,
-comments the report on the PR, uploads it as an artefact and fails the job on a
-breaking change. Fork PRs skip the comment (read-only token) and still get the
-artefact.
+it discovers every bundle under `demo/bundles/` and `bundles/` (including ones
+removed in the PR), validates each proposed bundle, runs
+`impact --base <base sha> --fail-on-breaking`, comments the report on the PR,
+uploads it as an artefact and fails the job on a breaking change. A brand-new
+bundle is compared against an empty baseline (additions are informational). Fork
+PRs skip the comment (read-only token) and still get the artefact.
 
 **Left.**
 - `CODEOWNERS` per domain: `bundles/marketing/** @marketing-steward`,

@@ -1,5 +1,6 @@
 """Tests for the Turtle compiler and the impact report."""
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -160,3 +161,73 @@ def test_cli_impact_fails_on_breaking_when_asked(tmp_path, edited):
                    "--out", str(out), "--fail-on-breaking"])
     assert rc == 1
     assert "breaking" in out.read_text()
+
+
+def _init_repo(path: Path) -> None:
+    subprocess.run(["git", "init", "-b", "main"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "okf@example.test"], cwd=path, check=True)
+    subprocess.run(["git", "config", "user.name", "OKF Test"], cwd=path, check=True)
+    # Isolated identity so hooks/templates cannot leak a machine identity into the test.
+    subprocess.run(["git", "add", "."], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True, capture_output=True)
+
+
+def test_cli_impact_base_unchanged_is_clean(tmp_path):
+    repo = tmp_path / "repo"
+    bundle = repo / "demo" / "bundles" / "acme_retail"
+    shutil.copytree(BUNDLE, bundle)
+    _init_repo(repo)
+    out = tmp_path / "impact.md"
+    rc = cli_main(["impact", "--new", str(bundle), "--base", "HEAD",
+                   "--out", str(out), "--fail-on-breaking"])
+    assert rc == 0
+    text = out.read_text()
+    assert "0 breaking" in text
+    assert "No concept changed" in text
+
+
+def test_cli_impact_base_new_bundle_is_informational(tmp_path):
+    """A bundle that did not exist at --base is an addition, not a tool failure."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("init\n", encoding="utf-8")
+    _init_repo(repo)
+    bundle = repo / "demo" / "bundles" / "acme_retail"
+    shutil.copytree(BUNDLE, bundle)
+    out = tmp_path / "impact.md"
+    rc = cli_main(["impact", "--new", str(bundle), "--base", "HEAD",
+                   "--out", str(out), "--fail-on-breaking"])
+    assert rc == 0
+    text = out.read_text()
+    assert "0 breaking" in text
+    assert "added" in text
+    assert "metrics/gross-margin" in text
+
+
+def test_cli_impact_base_removed_bundle_is_breaking(tmp_path):
+    repo = tmp_path / "repo"
+    bundle = repo / "demo" / "bundles" / "acme_retail"
+    shutil.copytree(BUNDLE, bundle)
+    _init_repo(repo)
+    shutil.rmtree(bundle)
+    out = tmp_path / "impact.md"
+    rc = cli_main(["impact", "--new", str(bundle), "--base", "HEAD",
+                   "--out", str(out), "--fail-on-breaking"])
+    assert rc == 1
+    text = out.read_text()
+    assert "breaking" in text
+    assert "removed" in text
+    assert "metrics/gross-margin" in text
+
+
+def test_cli_impact_base_bad_revision_is_a_clean_error(tmp_path):
+    repo = tmp_path / "repo"
+    bundle = repo / "demo" / "bundles" / "acme_retail"
+    shutil.copytree(BUNDLE, bundle)
+    _init_repo(repo)
+    out = tmp_path / "impact.md"
+    with pytest.raises(SystemExit, match="git .* failed"):
+        cli_main(["impact", "--new", str(bundle),
+                  "--base", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                  "--out", str(out), "--fail-on-breaking"])
+    assert not out.exists()
