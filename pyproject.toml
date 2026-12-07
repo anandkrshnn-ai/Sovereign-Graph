@@ -57,6 +57,7 @@ sovereign_okf = "packages/okf/sovereign_okf"
 testpaths = ["tests"]
 markers = [
   "neo4j: integration tests that need a live Neo4j (set NEO4J_URI; skipped when unreachable)",
+  "store: publish tests against a triple store (set SOVEREIGN_STORE_URL; an in-process store is used otherwise)",
 ]
 
 [tool.ruff]

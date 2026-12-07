@@ -1,4 +1,4 @@
-.PHONY: help test lint bench bench-update demo compile impact validate sync pr-check install
+.PHONY: help test lint bench bench-update demo compile impact validate sync pr-check store-check install
 
 help:
 	@echo "make test    run the pytest suite"
@@ -43,3 +43,6 @@ BASE ?= origin/main
 
 pr-check:
 	./scripts/pr-check.sh $(BASE)
+
+store-check:
+	python -m pytest -q -m store -rs

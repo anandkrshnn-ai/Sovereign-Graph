@@ -17,5 +17,30 @@ services:
       timeout: 5s
       retries: 30
 
+  # Semantic layer. Pick one; both speak the SPARQL 1.1 Graph Store HTTP Protocol
+  # that sovereign_okf.store.GraphStoreClient uses.
+  #   docker compose --profile store-fuseki   up -d
+  #   docker compose --profile store-oxigraph up -d
+  fuseki:
+    image: stain/jena-fuseki:5.0.0
+    profiles: ["store-fuseki"]
+    environment:
+      ADMIN_PASSWORD: ${FUSEKI_PASSWORD:-sovereign-dev}
+    ports:
+      - "3030:3030"   # Graph Store at /ds/data
+    volumes:
+      - fuseki-data:/fuseki
+
+  oxigraph:
+    image: ghcr.io/oxigraph/oxigraph:latest
+    profiles: ["store-oxigraph"]
+    command: ["serve", "--location", "/data", "--bind", "0.0.0.0:7878"]
+    ports:
+      - "7878:7878"   # Graph Store at /store
+    volumes:
+      - oxigraph-data:/data
+
 volumes:
   neo4j-data:
+  fuseki-data:
+  oxigraph-data:

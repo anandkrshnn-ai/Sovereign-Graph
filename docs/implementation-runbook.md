@@ -60,16 +60,30 @@ loudly instead of hiding.
 
 ---
 
-## Stage 2 — Publish the artefact, not just generate it (1 week)
+## Stage 2 — Publish the artefact, not just generate it (🟡 plumbing done, decision open)
 
 **Why.** `compile` proves the bundle can become RDF; `sync` proves the store is a
 projection of git and nothing else. That pair is the whole authority model.
 
-**Build.**
-- Run Fuseki (or Oxigraph) in `docker-compose.yml` next to Neo4j and Postgres. **Current gap:** `GraphStoreClient` is
-  so far tested only against mocked HTTP responses, never a live server, so this job is what first proves it.
-- Add a CI job: `validate` → `sync --store fuseki --url $FUSEKI/data` → a SPARQL
-  assertion that the graph holds the expected concept count.
+**Done.**
+- `docker-compose.yml` carries both stores behind profiles, so neither is chosen
+  by accident: `docker compose --profile store-fuseki up -d` (Graph Store at
+  `http://localhost:3030/ds/data`) or `--profile store-oxigraph up -d`
+  (`http://localhost:7878/store`).
+- `tests/integration/test_store_graph_store.py` (marked `store`) exercises the
+  real HTTP path — PUT, GET, DELETE, `?graph=`, content negotiation, 404. With
+  `SOVEREIGN_STORE_URL` set it runs against that store; with it unset it starts a
+  minimal in-process Graph Store so the path is tested on a laptop with no
+  Docker. `SOVEREIGN_REQUIRE_STORE=1` turns an unreachable store into a failure
+  rather than a skip.
+- CI job `store-integration` runs those tests against Fuseki. Flip the service
+  image to `ghcr.io/oxigraph/oxigraph` and the URL to `/store` to verify the
+  other one; the client is the same either way.
+
+**Left.**
+- Choose the authority (see Decision). The plumbing is vendor-neutral until you do.
+- A SPARQL assertion in CI that the published graph holds the expected concept
+  count and trust tiers — the current tests assert fingerprints, not query results.
 - Fix UPI precision: the detector has no PSP allowlist, so `team@internal` is a
   VPA and precision sits at 0.781. A handle set plus "no dotted domain" lifts it.
 
@@ -79,8 +93,10 @@ broken bundle fails `validate` with a readable SHACL message and never reaches
 the store.
 
 **Decision.** Which triple store is the authority — Fuseki (Jena, mature,
-Java) or Oxigraph (Rust, one binary, fast, smaller ecosystem). Pick one now;
-moving later means rewriting the query layer.
+Java) or Oxigraph (Rust, one binary, fast, smaller ecosystem). Both are verified
+by the same tests, so this is a cost and operations choice, not a code one:
+Fuseki has the documentation and the tooling, Oxigraph has the deployment
+simplicity. Pick before Stage 6, because the Neo4j projection reads from it.
 
 ---
 
