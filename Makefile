@@ -10,7 +10,7 @@ help:
 	@echo "make impact  show what a sample ontology change breaks"
 	@echo "make validate check the bundle against the OKF SHACL shapes"
 	@echo "make sync    publish the bundle to a local store (idempotent)"
-	@echo "make pr-check  what the ontology PR workflow runs: validate + impact vs $(BASE)"
+	@echo "make pr-check  ontology PR gate: validate + impact every bundle vs $(BASE)"
 
 test:
 	python -m pytest -q
@@ -42,5 +42,4 @@ sync:
 BASE ?= origin/main
 
 pr-check:
-	python -m sovereign_okf.cli validate --bundle demo/bundles/acme_retail
-	python -m sovereign_okf.cli impact --new demo/bundles/acme_retail --base $(BASE) --fail-on-breaking
+	./scripts/pr-check.sh $(BASE)

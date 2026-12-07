@@ -230,8 +230,12 @@ tests/                      unit, API end-to-end, regression, property tests; te
 Everything installs as one distribution (`pip install -e .`); import names are `sovereign_<name>`.
 
 ## Development
-`make test` · `make lint` · `make bench` · `make demo` (thin wrappers over `pytest -q`, `ruff check .`, `python bench/run.py`,
-`python demo/okf_refusals.py`). CI runs lint, tests, the benchmark and the OKF demo on Python 3.10–3.12, plus a live-Neo4j
+`make test` · `make lint` · `make bench` · `make demo` · `make pr-check` (thin wrappers over `pytest -q`, `ruff check .`, `python bench/run.py`,
+`python demo/okf_refusals.py`, and `./scripts/pr-check.sh`). `make pr-check` is the local form of
+[.github/workflows/ontology-pr.yml](.github/workflows/ontology-pr.yml): it validates and impact-checks every OKF bundle
+against `origin/main` (override with `BASE=<rev>`). `scripts/demo-ontology-pr.sh` builds two throwaway branches — one
+non-breaking, one breaking — runs that gate locally, and prints the push / `gh pr create` commands; nothing is pushed.
+CI runs lint, tests, the benchmark and the OKF demo on Python 3.10–3.12, plus a live-Neo4j
 integration job
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). See [CONTRIBUTING.md](CONTRIBUTING.md) and
 [CHANGELOG.md](CHANGELOG.md). Security issues: [SECURITY.md](SECURITY.md).
