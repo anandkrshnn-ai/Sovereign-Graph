@@ -21,7 +21,7 @@ from .compile import compile_bundle
 from .impact import diff_bundles
 from .loader import Bundle, load_bundle
 from .shapes import validate as validate_shapes
-from .store import GraphStoreClient, RdfLibStore, ShapeValidationError, sync
+from .store import GraphStoreClient, RdfLibStore, ShapeValidationError, graph_store_auth, sync
 
 
 def _git(root: Path, *args: str) -> str:
@@ -117,7 +117,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
     if args.store == "fuseki":
         if not args.url:
             raise SystemExit("sync --store fuseki needs --url (the Graph Store endpoint)")
-        store = GraphStoreClient(args.url)
+        try:
+            auth = graph_store_auth(args.user, args.password)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        store = GraphStoreClient(args.url, auth=auth)
     try:
         result = sync(bundle, store, graph=args.graph, force=args.force, validate=not args.skip_validate)
     except ShapeValidationError as exc:
@@ -189,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--store", choices=["memory", "fuseki"], default="memory")
     p.add_argument("--path", default=None, help="memory store file (trig); persists between runs")
     p.add_argument("--url", default=None, help="Graph Store endpoint, e.g. http://localhost:3030/ds/data")
+    p.add_argument("--user", default=None, help="Graph Store basic-auth user (else SOVEREIGN_STORE_USER)")
+    p.add_argument("--password", default=None,
+                   help="Graph Store basic-auth password (else SOVEREIGN_STORE_PASSWORD); prefer the env var")
     p.add_argument("--force", action="store_true", default=False, help="republish even if the fingerprint matches")
     p.add_argument("--skip-validate", action="store_true", default=False)
     p.set_defaults(func=cmd_sync)

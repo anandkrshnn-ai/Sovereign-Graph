@@ -7,7 +7,7 @@ import pytest
 from sovereign_okf import compile_bundle, load_bundle, sync
 from sovereign_okf.cli import main as cli_main
 from sovereign_okf.shapes import validate
-from sovereign_okf.store import GraphStoreClient, RdfLibStore, stored_fingerprint
+from sovereign_okf.store import GraphStoreClient, RdfLibStore, graph_store_auth, stored_fingerprint
 
 BUNDLE = Path(__file__).resolve().parent.parent / "demo" / "bundles" / "acme_retail"
 
@@ -201,3 +201,43 @@ def test_store_roundtrip_emits_no_deprecation_warnings(tmp_path):
         store = RdfLibStore(str(store_path))
         store.put_graph("urn:sg:t", "<urn:a> <urn:b> <urn:c> .")
         RdfLibStore(str(store_path))
+
+
+def test_graph_store_auth_reads_env_and_requires_both(monkeypatch):
+    monkeypatch.delenv("SOVEREIGN_STORE_USER", raising=False)
+    monkeypatch.delenv("SOVEREIGN_STORE_PASSWORD", raising=False)
+    assert graph_store_auth() is None
+    monkeypatch.setenv("SOVEREIGN_STORE_USER", "admin")
+    with pytest.raises(ValueError, match="both a user and a password"):
+        graph_store_auth()
+    monkeypatch.setenv("SOVEREIGN_STORE_PASSWORD", "s3cret")
+    assert graph_store_auth() == ("admin", "s3cret")
+    assert graph_store_auth("cli-user", "cli-pass") == ("cli-user", "cli-pass")
+
+
+def test_cli_sync_passes_store_auth_from_env(monkeypatch, capsys):
+    monkeypatch.setenv("SOVEREIGN_STORE_USER", "admin")
+    monkeypatch.setenv("SOVEREIGN_STORE_PASSWORD", "s3cret")
+    seen = {}
+
+    class DummyStore:
+        def __init__(self, url, *, auth=None, timeout=30.0):
+            seen["url"] = url
+            seen["auth"] = auth
+
+    def fake_sync(bundle, store, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            graph="urn:sg:test", fingerprint="abcd" * 8,
+            published=True, reason="published", validated=True,
+        )
+
+    monkeypatch.setattr("sovereign_okf.cli.GraphStoreClient", DummyStore)
+    monkeypatch.setattr("sovereign_okf.cli.sync", fake_sync)
+    rc = cli_main(["sync", "--bundle", str(BUNDLE), "--store", "fuseki",
+                   "--url", "http://fuseki.test/ds/data"])
+    assert rc == 0
+    assert seen["url"] == "http://fuseki.test/ds/data"
+    assert seen["auth"] == ("admin", "s3cret")
+    out = capsys.readouterr()
+    assert "s3cret" not in out.out and "s3cret" not in out.err

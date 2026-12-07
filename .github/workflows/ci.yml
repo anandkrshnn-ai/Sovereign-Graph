@@ -95,6 +95,8 @@ jobs:
     env:
       SOVEREIGN_STORE_URL: http://localhost:3030/ds/data
       SOVEREIGN_REQUIRE_STORE: "1"
+      SOVEREIGN_STORE_USER: admin
+      SOVEREIGN_STORE_PASSWORD: ci-password  # must match the service ADMIN_PASSWORD
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

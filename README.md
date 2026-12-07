@@ -161,7 +161,8 @@ python -m sovereign_okf.cli sync --bundle demo/bundles/acme_retail --path build/
 `sync` refuses to publish a bundle that fails the SHACL shapes, and compares the bundle fingerprint with what the store
 already holds, so a pipeline re-run is a no-op rather than a churn of identical graphs. `--store fuseki --url
 http://localhost:3030/ds/data` publishes over the SPARQL 1.1 Graph Store HTTP Protocol, which Fuseki, GraphDB, Stardog and
-Blazegraph all speak.
+Blazegraph all speak. If the store requires a login (Fuseki in compose does; user `admin`, password
+`sovereign-dev` by default), set `SOVEREIGN_STORE_USER` and `SOVEREIGN_STORE_PASSWORD` or pass `--user` / `--password`.
 
 The path from here to the platform architecture — connectors, discovery, the steward PR, the Neo4j projection — is in
 [docs/implementation-runbook.md](docs/implementation-runbook.md), stage by stage, with the acceptance test and the decision

@@ -21,6 +21,7 @@ a Neo4j outage can never corrupt the semantic layer.
 from __future__ import annotations
 
 import contextlib
+import os
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,6 +107,31 @@ class RdfLibStore:
 
 
 # --- HTTP backend ----------------------------------------------------------
+
+
+def graph_store_auth(
+    user: Optional[str] = None,
+    password: Optional[str] = None,
+) -> Optional[tuple[str, str]]:
+    """Return ``(user, password)`` for :class:`GraphStoreClient`, or ``None``.
+
+    Explicit arguments win over ``SOVEREIGN_STORE_USER`` / ``SOVEREIGN_STORE_PASSWORD``.
+    Both must be set together. The password is never logged.
+    """
+    if user is None:
+        user = os.environ.get("SOVEREIGN_STORE_USER")
+    if password is None:
+        password = os.environ.get("SOVEREIGN_STORE_PASSWORD")
+    user = user or None
+    password = password or None
+    if user and password:
+        return (user, password)
+    if user or password:
+        raise ValueError(
+            "Graph Store auth needs both a user and a password "
+            "(SOVEREIGN_STORE_USER / SOVEREIGN_STORE_PASSWORD, or --user / --password)"
+        )
+    return None
 
 
 class GraphStoreClient:

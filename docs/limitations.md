@@ -72,10 +72,10 @@ this page wins. Last reviewed for v0.2.0.
 
 ## Triple-store publishing
 - **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`
-  exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store. The `store-integration` CI job runs
-  the same tests against Fuseki at `/ds/data`. Oxigraph is in `docker-compose.yml` (`--profile store-oxigraph`) but is
-  not in CI, and GraphDB, Stardog and Blazegraph have not been run. The client always sends Turtle; content
-  negotiation and authenticated endpoints are untested.
+  exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store (no login). The `store-integration`
+  CI job runs the same tests against Fuseki at `/ds/data` with basic auth from `SOVEREIGN_STORE_USER` /
+  `SOVEREIGN_STORE_PASSWORD`. Oxigraph is in `docker-compose.yml` (`--profile store-oxigraph`) but is not in CI, and
+  GraphDB, Stardog and Blazegraph have not been run. The client always sends Turtle; content negotiation is untested.
 
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware

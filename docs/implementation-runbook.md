@@ -69,16 +69,22 @@ projection of git and nothing else. That pair is the whole authority model.
 - `docker-compose.yml` carries both stores behind profiles, so neither is chosen
   by accident: `docker compose --profile store-fuseki up -d` (Graph Store at
   `http://localhost:3030/ds/data`) or `--profile store-oxigraph up -d`
-  (`http://localhost:7878/store`).
+  (`http://localhost:7878/store`). Fuseki writes need the admin login; the
+  default compose password is `sovereign-dev` (override with `FUSEKI_PASSWORD`).
 - `tests/integration/test_store_graph_store.py` (marked `store`) exercises the
-  real HTTP path — PUT, GET, DELETE, `?graph=`, content negotiation, 404. With
-  `SOVEREIGN_STORE_URL` set it runs against that store; with it unset it starts a
-  minimal in-process Graph Store so the path is tested on a laptop with no
-  Docker. `SOVEREIGN_REQUIRE_STORE=1` turns an unreachable store into a failure
-  rather than a skip.
-- CI job `store-integration` runs those tests against Fuseki. Flip the service
-  image to `ghcr.io/oxigraph/oxigraph` and the URL to `/store` to verify the
-  other one; the client is the same either way. Only Fuseki is in CI today.
+  real HTTP path — PUT, GET, DELETE, `?graph=`, 404. With `SOVEREIGN_STORE_URL`
+  set it runs against that store; with it unset it starts a minimal in-process
+  Graph Store so the path is tested on a laptop with no Docker. Set
+  `SOVEREIGN_STORE_USER` / `SOVEREIGN_STORE_PASSWORD` when the store requires
+  basic auth (the in-process server does not). `SOVEREIGN_REQUIRE_STORE=1`
+  turns an unreachable store into a failure rather than a skip.
+- CI job `store-integration` runs those tests against Fuseki as `admin` with the
+  container password. Flip the service image to `ghcr.io/oxigraph/oxigraph` and
+  the URL to `/store` to verify the other one; the client is the same either
+  way. Only Fuseki is in CI today.
+- `sync --store fuseki --url …` reads the same `SOVEREIGN_STORE_USER` /
+  `SOVEREIGN_STORE_PASSWORD` env vars (or `--user` / `--password`). The
+  password is not printed.
 
 **Left.**
 - Choose the authority (see Decision). The plumbing is vendor-neutral until you do.

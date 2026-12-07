@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from sovereign_okf import load_bundle, sync
-from sovereign_okf.store import GraphStoreClient, stored_fingerprint
+from sovereign_okf.store import GraphStoreClient, graph_store_auth, stored_fingerprint
 
 BUNDLE = Path(__file__).resolve().parents[2] / "demo" / "bundles" / "acme_retail"
 
@@ -141,7 +141,9 @@ def store_url():
 
 @pytest.fixture()
 def client(store_url):
-    with GraphStoreClient(store_url) as c:
+    # In-process server has no login. A live Fuseki (CI or compose) sets
+    # SOVEREIGN_STORE_USER / SOVEREIGN_STORE_PASSWORD; graph_store_auth() is then a tuple.
+    with GraphStoreClient(store_url, auth=graph_store_auth()) as c:
         yield c
 
 

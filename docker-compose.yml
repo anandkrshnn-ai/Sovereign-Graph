@@ -21,6 +21,11 @@ services:
   # that sovereign_okf.store.GraphStoreClient uses.
   #   docker compose --profile store-fuseki   up -d
   #   docker compose --profile store-oxigraph up -d
+  # Fuseki writes need the admin login (password: FUSEKI_PASSWORD, default sovereign-dev):
+  #   SOVEREIGN_STORE_URL=http://localhost:3030/ds/data \
+  #   SOVEREIGN_STORE_USER=admin SOVEREIGN_STORE_PASSWORD=sovereign-dev \
+  #   pytest -q -m store
+  #   python -m sovereign_okf.cli sync --store fuseki --url http://localhost:3030/ds/data --bundle demo/bundles/acme_retail
   fuseki:
     image: stain/jena-fuseki:5.0.0
     profiles: ["store-fuseki"]
