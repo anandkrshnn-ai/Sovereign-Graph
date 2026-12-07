@@ -26,6 +26,7 @@ services:
     profiles: ["store-fuseki"]
     environment:
       ADMIN_PASSWORD: ${FUSEKI_PASSWORD:-sovereign-dev}
+      FUSEKI_DATASET_1: ds
     ports:
       - "3030:3030"   # Graph Store at /ds/data
     volumes:

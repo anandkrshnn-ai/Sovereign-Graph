@@ -79,11 +79,19 @@ jobs:
     runs-on: ubuntu-latest
     services:
       fuseki:
-        image: stain/jena-fuseki:latest
+        # Pin to the same tag as docker-compose.yml. Without FUSEKI_DATASET_1
+        # the image starts with no datasets, so /ds/data does not exist.
+        image: stain/jena-fuseki:5.0.0
         env:
           ADMIN_PASSWORD: ci-password
+          FUSEKI_DATASET_1: ds
         ports:
           - 3030:3030
+        options: >-
+          --health-cmd "curl -f http://localhost:3030/$/ping || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
     env:
       SOVEREIGN_STORE_URL: http://localhost:3030/ds/data
       SOVEREIGN_REQUIRE_STORE: "1"

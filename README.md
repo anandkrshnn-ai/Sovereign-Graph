@@ -172,7 +172,7 @@ to make before starting each one.
 git clone https://github.com/anandkrshnn-ai/Sovereign-Graph.git && cd Sovereign-Graph
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest -q                      # unit + API tests; live-Neo4j tests skip unless NEO4J_URI is reachable
+pytest -q                      # unit + API tests; store tests use an in-process Graph Store; live-Neo4j tests skip unless NEO4J_URI is reachable
 python main.py                 # http://localhost:8000/docs
 ```
 
@@ -230,7 +230,7 @@ tests/                      unit, API end-to-end, regression, property tests; te
 Everything installs as one distribution (`pip install -e .`); import names are `sovereign_<name>`.
 
 ## Development
-`make test` · `make lint` · `make bench` · `make demo` · `make pr-check` (thin wrappers over `pytest -q`, `ruff check .`, `python bench/run.py`,
+`make test` · `make lint` · `make bench` · `make demo` · `make pr-check` · `make store-check` (thin wrappers over `pytest -q`, `ruff check .`, `python bench/run.py`,
 `python demo/okf_refusals.py`, and `./scripts/pr-check.sh`). `make pr-check` is the local form of
 [.github/workflows/ontology-pr.yml](.github/workflows/ontology-pr.yml): it validates and impact-checks every OKF bundle
 against `origin/main` (override with `BASE=<rev>`). `scripts/demo-ontology-pr.sh` builds two throwaway branches — one

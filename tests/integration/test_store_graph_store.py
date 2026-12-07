@@ -7,7 +7,7 @@ Two backends, one test:
   ``http://localhost:7878/store`` for Oxigraph and the same tests run.
 * not set -> the test starts a minimal in-process Graph Store server (rdflib
   behind ``http.server``) on a random port, so the HTTP path -- PUT, GET, DELETE,
-  ``?graph=``, content negotiation, 404 -- is exercised on every run, including a
+  ``?graph=``, 404 -- is exercised on every run, including a
   laptop with no Docker.
 
 ``SOVEREIGN_REQUIRE_STORE=1`` turns "the store is unreachable" into a failure

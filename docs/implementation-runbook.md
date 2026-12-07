@@ -78,7 +78,7 @@ projection of git and nothing else. That pair is the whole authority model.
   rather than a skip.
 - CI job `store-integration` runs those tests against Fuseki. Flip the service
   image to `ghcr.io/oxigraph/oxigraph` and the URL to `/store` to verify the
-  other one; the client is the same either way.
+  other one; the client is the same either way. Only Fuseki is in CI today.
 
 **Left.**
 - Choose the authority (see Decision). The plumbing is vendor-neutral until you do.
@@ -93,10 +93,11 @@ broken bundle fails `validate` with a readable SHACL message and never reaches
 the store.
 
 **Decision.** Which triple store is the authority — Fuseki (Jena, mature,
-Java) or Oxigraph (Rust, one binary, fast, smaller ecosystem). Both are verified
-by the same tests, so this is a cost and operations choice, not a code one:
-Fuseki has the documentation and the tooling, Oxigraph has the deployment
-simplicity. Pick before Stage 6, because the Neo4j projection reads from it.
+Java) or Oxigraph (Rust, one binary, fast, smaller ecosystem). The same tests
+can be pointed at either store, but only Fuseki is in CI today, so treat
+Oxigraph as compose-ready rather than already verified. Fuseki has the
+documentation and the tooling, Oxigraph has the deployment simplicity. Pick
+before Stage 6, because the Neo4j projection reads from it.
 
 ---
 
