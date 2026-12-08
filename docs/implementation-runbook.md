@@ -34,6 +34,20 @@ anything that serves without `OKFGuard` breaks the second.
 
 ---
 
+## Stage 0 — Baseline and guardrails ✅ done
+
+**Why.** Make the repository safe to extend before touching authentication, tenancy, or telemetry.
+
+**Done.**
+- Confirmed baseline on `main` (`06df512`): `make test` → 197 passed, 3 skipped; `make lint` → clean; `make bench` → exact match on all deterministic PII precision/recall numbers in README (overall 0.948 P / 1.000 R, 482 → 77 FPs).
+- Added `pytest-randomly>=3.15` and `pytest-cov>=5.0` to `[project.optional-dependencies].dev` and configured `[tool.coverage.run]` / `[tool.coverage.report]` across all seven `sovereign_*` packages.
+- Proved zero order dependence with three consecutive `pytest -q -p randomly` runs (197 passed, 3 skipped each).
+- Enforced a 91.8% coverage floor in `.github/workflows/ci.yml` (2 points below the 93.83% baseline) so coverage can only ratchet upward.
+- Added a non-blocking `dependency-audit` (`pip-audit`) job to CI and recorded the baseline in [security-baseline.md](security-baseline.md) (0 known vulnerabilities).
+- Started [progress.md](progress.md) as the cross-session handoff record.
+
+---
+
 ## Stage 1 — Make the existing suite honest ✅ done
 
 **Was.** `pytest tests/` died in directory order while each file passed alone. The
@@ -55,8 +69,7 @@ happened to run next.
 
 **Result.** `pytest -q` → 182 passed, 3 skipped (was a crash). Later patches added more tests; the suite is now 191 passed, 3 skipped.
 
-**Still worth doing.** Add `pytest-randomly` so a future order dependence fails
-loudly instead of hiding.
+**Still worth doing.** Done in Stage 0: `pytest-randomly` is now in `[dev]` and active on every test run.
 
 ---
 

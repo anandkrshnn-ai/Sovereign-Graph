@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Stage 0 baseline guardrails**: `pytest-randomly>=3.15` and `pytest-cov>=5.0` in `[dev]`, package coverage configuration across all seven `sovereign_*` packages, and a 91.8% coverage floor in CI (`.github/workflows/ci.yml`).
+- Non-blocking `dependency-audit` (`pip-audit`) CI job and `docs/security-baseline.md`.
+- `docs/progress.md` tracking baseline numbers, stage status, and next tasks across sessions.
+
 ## [0.2.0] - 2026-12-06
 
 Addresses every defect in the v0.1 critical review, adds the India PII pack and wires the first end-to-end path.

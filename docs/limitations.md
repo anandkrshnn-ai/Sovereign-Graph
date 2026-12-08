@@ -1,7 +1,7 @@
 # Limitations
 
 What Sovereign Graph does **not** do yet, stated plainly. If a claim elsewhere in this repo conflicts with this page,
-this page wins. Last reviewed for v0.2.0.
+this page wins. Last reviewed at Stage 0 baseline (post-v0.2.0, 2026-12-08).
 
 ## Data protection
 - **Regex PII detection is not a compliance guarantee.** Detectors are patterns plus checksums (Luhn, Verhoeff, GSTIN
