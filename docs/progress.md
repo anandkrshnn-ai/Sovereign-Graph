@@ -18,13 +18,17 @@ Updated: **2026-12-08**
 
 ## Stage 0 baseline numbers (Python 3.12.12, Linux x86_64)
 
+- **Test count reconciliation**: `main` at `c7f043a` (`06df512~1`) collects 198 tests (`195 passed, 3 skipped`). Commit `06df512` added two tests in `tests/test_okf_store.py` (`test_graph_store_auth_reads_env_and_requires_both` and `test_cli_sync_passes_store_auth_from_env`), bringing `main` at `06df512` to 200 collected (`197 passed, 3 skipped`). Stage 0 adds zero tests.
+- **Coverage scope & omit rules**: `[tool.coverage.run]` measures all seven `sovereign_*` packages with `omit = ["*/__init__.py"]` (1,994 statements; 2,008 statements without the omit). `--cov-fail-under=91.8` is passed only on the CI full-suite `test` job in `.github/workflows/ci.yml` — never in `[tool.pytest.ini_options] addopts` — so targeted runs (`make store-check`, `pytest -m neo4j`) do not fail the coverage floor.
+
 | Check | Command | Result |
 |---|---|---|
-| Baseline test suite | `make test` | `197 passed, 3 skipped` (31.63s; 3 skipped are `@pytest.mark.neo4j` without live Neo4j) |
+| Baseline test suite (`06df512`) | `make test` | `197 passed, 3 skipped` (31.63s; 3 skipped are `@pytest.mark.neo4j` without live Neo4j) |
+| Targeted store check | `make store-check` | `4 passed, 196 deselected` (confirms coverage floor does not break marker runs) |
 | Randomized run 1 | `python -m pytest -q -p randomly` | `197 passed, 3 skipped` (30.56s) |
 | Randomized run 2 | `python -m pytest -q -p randomly` | `197 passed, 3 skipped` (30.09s) |
 | Randomized run 3 | `python -m pytest -q -p randomly` | `197 passed, 3 skipped` (31.03s) |
-| Coverage (all 7 packages) | `python -m pytest -q --cov --cov-report=term-missing` | **93.83%** (1,994 statements, 123 missed); CI floor set to **91.8%** |
+| Coverage (all 7 packages, `omit = ["*/__init__.py"]`) | `python -m pytest -q --cov --cov-report=term-missing` | **93.83%** (1,994 statements, 123 missed); CI floor set to **91.8%** |
 | Lint | `make lint` | `All checks passed!` |
 | Dependency audit | `pip-audit --skip-editable --desc --format columns` | `No known vulnerabilities found` |
 | Benchmark (deterministic PII) | `make bench` | Exact match with README: Aadhaar 0.909, PAN 1.000, GSTIN 1.000, IFSC 1.000, UPI 0.781, +91 mobile 0.995, Email 1.000; Overall **0.948 P / 1.000 R** (482 → 77 FPs, 84% fewer) |
