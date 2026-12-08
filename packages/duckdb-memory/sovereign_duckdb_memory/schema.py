@@ -5,6 +5,7 @@ CREATE SEQUENCE IF NOT EXISTS sg_version_seq START 1;
 
 CREATE TABLE IF NOT EXISTS entity_versions (
     version_id      BIGINT PRIMARY KEY DEFAULT nextval('sg_version_seq'),
+    tenant_id       VARCHAR NOT NULL DEFAULT 'default',
     entity_id       VARCHAR NOT NULL,
     entity_type     VARCHAR NOT NULL,
     attributes      JSON NOT NULL,
@@ -20,15 +21,17 @@ CREATE TABLE IF NOT EXISTS entity_versions (
     CHECK (tx_to IS NULL OR tx_to >= tx_from)
 );
 
-CREATE INDEX IF NOT EXISTS idx_ev_entity ON entity_versions(entity_id, tx_to, valid_to);
+CREATE INDEX IF NOT EXISTS idx_ev_entity ON entity_versions(tenant_id, entity_id, tx_to, valid_to);
 
--- Exactly one *current* row (tx_to IS NULL AND valid_to IS NULL) per entity.
+-- Exactly one *current* row (tx_to IS NULL AND valid_to IS NULL) per (tenant, entity).
 -- DuckDB has no partial unique indexes, so the invariant is enforced by this head-pointer table:
--- its PRIMARY KEY stops two writers from both creating a first version, and every supersede is a
+-- its composite PRIMARY KEY stops two writers from both creating a first version, and every supersede is a
 -- compare-and-swap on version_id inside the writer's transaction, so racing writers conflict
 -- instead of both inserting a current row.
 CREATE TABLE IF NOT EXISTS entity_heads (
-    entity_id       VARCHAR PRIMARY KEY,
-    version_id      BIGINT NOT NULL
+    tenant_id       VARCHAR NOT NULL DEFAULT 'default',
+    entity_id       VARCHAR NOT NULL,
+    version_id      BIGINT NOT NULL,
+    PRIMARY KEY (tenant_id, entity_id)
 );
 """

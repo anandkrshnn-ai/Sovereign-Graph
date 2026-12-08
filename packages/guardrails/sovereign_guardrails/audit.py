@@ -135,7 +135,14 @@ class AuditLog:
                 self._unlock_file(fh)
             return self._head
 
-    def append(self, event_type: str, actor: str = "system", payload: Optional[dict] = None) -> dict:
+    def append(
+        self,
+        event_type: str,
+        actor: str = "system",
+        payload: Optional[dict] = None,
+        *,
+        tenant: Optional[str] = None,
+    ) -> dict:
         with self._lock, self.path.open("a+b") as fh:
             self._lock_file(fh, exclusive=True)
             try:
@@ -143,7 +150,7 @@ class AuditLog:
                 if fh.tell() != self._size:
                     # Another process (or another AuditLog instance) appended since our last write.
                     self._next_seq, self._head, self._size = self._read_head(fh)
-                entry = {
+                entry: dict[str, Any] = {
                     "seq": self._next_seq,
                     "ts": datetime.now(timezone.utc).isoformat(),
                     "event_type": event_type,
@@ -151,6 +158,8 @@ class AuditLog:
                     "payload": payload or {},
                     "prev_hash": self._head,
                 }
+                if tenant is not None:
+                    entry["tenant"] = tenant
                 entry["hash"] = compute_hash(entry)
                 data = (canonical_json(entry) + "\n").encode("utf-8")
                 fh.write(data)
