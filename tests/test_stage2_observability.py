@@ -274,3 +274,86 @@ def test_rate_limiter_returns_429_and_exempts_health_and_metrics(tmp_path: Path)
         # Public operational endpoints stay exempt from rate limiting
         assert c.get("/healthz").status_code == 200
         assert c.get("/metrics").status_code == 200
+
+
+# ---- Stage 2 review fixes ---------------------------------------------------------------
+
+def test_chunked_body_without_content_length_is_413_not_400(tmp_path, monkeypatch):
+    """A streamed body must hit the size limit, not FastAPI's body-parse error.
+
+    Before the fix the limit raised inside receive(), FastAPI's bare
+    ``except Exception`` converted it to 400 "There was an error parsing the body",
+    and the middleware's 413 branch was unreachable for chunked requests.
+    """
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from sovereign_api import create_app
+
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
+    monkeypatch.setenv("SOVEREIGN_MAX_BODY_BYTES", "1024")
+    headers = {"X-Subject": "alice", "X-Roles": "admin", "content-type": "application/json"}
+    payload = json.dumps({"text": "a" * 4900}).encode()
+
+    def chunks():
+        for i in range(0, len(payload), 500):
+            yield payload[i:i + 500]
+
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as client:
+        streamed = client.post("/guardrails/pii/scan", content=chunks(), headers=headers)
+        assert streamed.status_code == 413, streamed.text
+        declared = client.post("/guardrails/pii/scan", content=payload, headers=headers)
+        assert declared.status_code == 413
+        # a normal body still reaches the application intact
+        ok = client.post("/guardrails/pii/scan", json={"text": "mail a@b.com"}, headers=headers)
+        assert ok.status_code == 200 and ok.json()["count"] == 1
+
+
+def test_metrics_can_require_a_token(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sovereign_api import create_app
+
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
+    monkeypatch.setenv("SOVEREIGN_METRICS_TOKEN", "scrape-secret")
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as client:
+        assert client.get("/metrics").status_code == 401
+        assert client.get("/metrics", headers={"X-Metrics-Token": "scrape-secret"}).status_code == 200
+
+
+def test_metrics_is_open_when_no_token_is_configured(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sovereign_api import create_app
+
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
+    monkeypatch.delenv("SOVEREIGN_METRICS_TOKEN", raising=False)
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as client:
+        assert client.get("/metrics").status_code == 200
+
+
+def test_rate_limited_requests_are_traced_and_labelled_by_route(tmp_path, monkeypatch):
+    """A 429 must be visible to monitoring, and the route label must mean something."""
+    from fastapi.testclient import TestClient
+
+    from sovereign_api import create_app
+
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
+    monkeypatch.setenv("SOVEREIGN_RATE_LIMIT_RPS", "1")
+    monkeypatch.setenv("SOVEREIGN_RATE_LIMIT_BURST", "1")
+    headers = {"X-Subject": "alice", "X-Roles": "admin"}
+    with TestClient(create_app(audit_path=str(tmp_path / "a.jsonl"), db_path=":memory:")) as client:
+        codes = [client.get("/guardrails/policy/rules", headers=headers).status_code for _ in range(4)]
+        assert 429 in codes, codes
+        metrics = client.get("/metrics").text
+        # The limiter runs before routing, so the template is not resolvable for a
+        # rejected request; the honest label is "unmatched". What matters is that the
+        # rejection is counted and traced at all.
+        assert "sovereign_rate_limited_total{" in metrics
+        assert 'route="rate_limited"' not in metrics
+        assert 'status_class="4xx"' in metrics

@@ -54,3 +54,13 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api
 ```
 
 The provided `Dockerfile` runs as non-root UID `10001`, drops all Linux capabilities in `docker-compose.prod.yml`, mounts the root filesystem read-only, and persists DuckDB + the hash-chained audit log on `/var/lib/sovereign`.
+
+## Exposing `/metrics`
+
+`/metrics` is unauthenticated by default so a scrape works out of the box, and it
+is exempt from rate limiting. It reveals route names, request volumes, policy
+decision counts and PII-redaction counts by type.
+
+Either set `SOVEREIGN_METRICS_TOKEN` and send `X-Metrics-Token` from the scraper,
+or keep the path off the public ingress and scrape it over the internal network.
+Do not expose it to the internet unauthenticated.

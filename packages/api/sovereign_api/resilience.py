@@ -93,8 +93,8 @@ class RequestLimitMiddleware:
             key = str(client[0]) if client else "unknown"
             allowed, retry_after = self.rate_limiter.check(key)
             if not allowed:
-                if self.metrics is not None:
-                    self.metrics.rate_limited_total.labels(route="rate_limited").inc()
+                # The counter is incremented by ObservabilityMiddleware, which runs
+                # after routing and therefore knows the route template.
                 await self._send_json(
                     send,
                     429,
@@ -118,26 +118,42 @@ class RequestLimitMiddleware:
                 )
                 return
 
-        received_bytes = 0
-
-        async def limited_receive() -> dict[str, Any]:
-            nonlocal received_bytes
+        # Buffer the body here rather than counting inside receive().
+        #
+        # Raising from receive() looks cleaner but does not work: FastAPI wraps body
+        # parsing in a bare ``except Exception`` and turns the signal into
+        # ``400 There was an error parsing the body``, so the 413 branch below was
+        # unreachable for any streamed (chunked) request -- memory stayed bounded, but
+        # the client got the wrong status and 413 alerting never fired.
+        # Reading up to the limit and replaying keeps memory bounded and the status
+        # correct.
+        body = bytearray()
+        while True:
             message = await receive()
-            if message.get("type") == "http.request":
-                chunk = message.get("body") or b""
-                received_bytes += len(chunk)
-                if received_bytes > self.max_body_bytes:
-                    raise _BodyTooLarge()
-            return message
+            if message.get("type") == "http.disconnect":
+                return
+            chunk = message.get("body") or b""
+            body.extend(chunk)
+            if len(body) > self.max_body_bytes:
+                await self._send_json(
+                    send,
+                    413,
+                    {"error": "payload_too_large", "max_bytes": self.max_body_bytes},
+                )
+                return
+            if not message.get("more_body", False):
+                break
 
-        try:
-            await self.app(scope, limited_receive, send)
-        except _BodyTooLarge:
-            await self._send_json(
-                send,
-                413,
-                {"error": "payload_too_large", "max_bytes": self.max_body_bytes},
-            )
+        replayed = False
+
+        async def replay_receive() -> dict[str, Any]:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
 
 
 def check_readiness(

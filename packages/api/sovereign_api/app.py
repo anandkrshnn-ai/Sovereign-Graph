@@ -22,6 +22,7 @@ Authentication & tenancy:
 """
 from __future__ import annotations
 
+import hmac
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -396,7 +397,16 @@ def create_app(
         return JSONResponse(status_code=200 if ok else 503, content=payload)
 
     @app.get("/metrics")
-    def prometheus_metrics() -> Response:
+    def prometheus_metrics(x_metrics_token: Optional[str] = Header(default=None)) -> Response:
+        """Prometheus scrape endpoint.
+
+        Unauthenticated by default so a scrape works out of the box, but it exposes
+        route names, volumes, decision counts and PII-redaction counts by type.
+        Set ``SOVEREIGN_METRICS_TOKEN`` to require ``X-Metrics-Token``, or restrict
+        the path at the ingress -- see docs/deployment.md.
+        """
+        if cfg.metrics_token and not hmac.compare_digest(x_metrics_token or "", cfg.metrics_token):
+            raise HTTPException(status_code=401, detail="unauthenticated")
         payload, content_type = metrics.render()
         return Response(content=payload, media_type=content_type)
 

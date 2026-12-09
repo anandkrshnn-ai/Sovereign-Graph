@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 - `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
 - A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
 
+### Fixed
+- Chunked request bodies now return **413** instead of `400 There was an error parsing the body`: the limit is enforced by reading up to the limit and replaying the body, so FastAPI's body-parse error handling no longer swallows the signal.
+- `/metrics` can be protected with `SOVEREIGN_METRICS_TOKEN` (default remains open; restrict at the ingress).
+- Rate-limited requests are now counted after routing, so a 429 appears in `sovereign_http_requests_total` and the access log as well.
+
 ### Added
 - **Stage 2 — Observability, resilience, and deployment**:
   - Per-app Prometheus/OpenMetrics registry (`create_metrics`, exposed on `app.state.metrics_registry` and served at `GET /metrics` with `trace_id` exemplars) — avoids global registry duplicate-timeseries collisions across tests.

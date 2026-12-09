@@ -236,6 +236,12 @@ class ObservabilityMiddleware:
                 self.metrics.http_request_duration_seconds.labels(
                     method=method, route=route
                 ).observe(duration_s, exemplar=exemplar)
+                if status_code == 429:
+                    # Counted here rather than in RequestLimitMiddleware so the 429 is
+                    # also traced and logged. The route template is still "unmatched":
+                    # a request rejected before routing never gets a scope["route"], so
+                    # the endpoint being hammered is not recoverable at this layer.
+                    self.metrics.rate_limited_total.labels(route=route).inc(1, exemplar=exemplar)
 
                 emit_access_log(
                     method=method,

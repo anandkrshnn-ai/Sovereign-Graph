@@ -91,3 +91,16 @@ attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed 
 - **A token with no tenant claim is rejected.** `SOVEREIGN_DEFAULT_TENANT` must be
   set deliberately for a single-tenant deployment; there is no implicit shared
   `default` bucket.
+
+## Stage 2 review fixes (observability)
+- **Streamed bodies now return 413, not 400.** The body limit used to raise inside
+  `receive()`, which FastAPI's bare `except Exception` converted into
+  `400 There was an error parsing the body`; the middleware's 413 branch was
+  unreachable for chunked requests. The body is now read up to the limit and
+  replayed downstream. Memory remains bounded by `SOVEREIGN_MAX_BODY_BYTES`.
+- **`/metrics` is unauthenticated by default.** It exposes route names, volumes,
+  decision counts and PII-redaction counts by type. Set `SOVEREIGN_METRICS_TOKEN`
+  to require `X-Metrics-Token`, or restrict the path at the ingress.
+- **Rate-limited requests are counted with `route="unmatched"`.** The limiter runs
+  before routing, so the endpoint being hammered is not recoverable at that layer;
+  the 429 is still traced and logged.

@@ -115,6 +115,8 @@ class Settings(BaseSettings):
     # None means "every token must carry a tenant claim". Set this only for a
     # deliberate single-tenant deployment.
     default_tenant: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_DEFAULT_TENANT")
+    # Optional: require X-Metrics-Token on /metrics. Unset = open (restrict at the ingress).
+    metrics_token: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_METRICS_TOKEN")
 
     # Storage & guardrails
     data_dir: str = Field(default="data", validation_alias="SOVEREIGN_DATA_DIR")
