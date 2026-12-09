@@ -55,6 +55,9 @@ def _mint(priv, *, kid: str, alg: str = "RS256", extra_claims: dict | None = Non
     }
     if extra_claims:
         payload.update(extra_claims)
+    # A tenant claim is mandatory now; inject one unless the test sets its own.
+    if not any(k in payload for k in ("tenant", "org_id", "tid")):
+        payload["tenant"] = "acme"
     hdr = {"kid": kid}
     if headers is not None:
         hdr = headers
@@ -294,3 +297,36 @@ def test_api_key_constant_time_comparison():
     assert cfg.api_key_matches("top-secret-key") is True
     assert cfg.api_key_matches("wrong-key") is False
     assert cfg.api_key_matches(None) is False
+
+
+# ---- Stage 1 review fixes: fail-closed tenancy and fail-safe environment defaults -----------
+
+def test_token_without_a_tenant_claim_is_rejected():
+    """A token with no tenant claim must not silently join a shared bucket."""
+    priv, jwk = _rsa_jwk_pair("rsa-1")
+    verifier = TokenVerifier(ISSUER, jwks_uri=JWKS_URI, audience=AUDIENCE,
+                             jwks_fetcher=lambda _uri: {"keys": [jwk]})
+    token = _mint(priv, kid="rsa-1", extra_claims={"tenant": "", "org_id": "", "tid": ""})
+    with pytest.raises(AuthError, match="tenant"):
+        verifier.verify(token)
+
+
+def test_tenant_default_is_honoured_when_configured_explicitly():
+    """Single-tenant deployments may opt in to a default; it must be deliberate."""
+    priv, jwk = _rsa_jwk_pair("rsa-1")
+    verifier = TokenVerifier(ISSUER, jwks_uri=JWKS_URI, audience=AUDIENCE,
+                             jwks_fetcher=lambda _uri: {"keys": [jwk]},
+                             default_tenant="solo")
+    token = _mint(priv, kid="rsa-1", extra_claims={"tenant": ""})
+    assert verifier.verify(token).tenant == "solo"
+
+
+def test_environment_defaults_to_production(monkeypatch):
+    """Forgetting SOVEREIGN_ENV must not leave a deployment in the dev posture."""
+    monkeypatch.delenv("SOVEREIGN_ENV", raising=False)
+    assert Settings().env == "production"
+
+
+def test_default_tenant_is_unset_by_default(monkeypatch):
+    monkeypatch.delenv("SOVEREIGN_DEFAULT_TENANT", raising=False)
+    assert Settings().default_tenant is None

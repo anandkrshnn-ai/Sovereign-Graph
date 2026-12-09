@@ -52,3 +52,15 @@ Nothing in flight. Stopped at the Stage 1 checkpoint awaiting human review befor
 1. Structured JSON logging + OpenTelemetry tracing (import `assert_no_pii_in_mapping` from `tests/test_pii_free_telemetry.py` to verify zero PII in logs and span attributes) and Prometheus `/metrics`.
 2. `/readyz` dependency readiness checks, request body size limits, rate limiting, and graceful shutdown.
 3. Hardened `Dockerfile`, `docker-compose.yml` production overlay, and deployment guide.
+
+## Review fixes applied to stage-1-identity
+Three findings from the human review, fixed with regression tests in
+`tests/test_stage1_review_fixes.py` and `tests/test_auth.py`:
+
+1. `X-Resource-Tags` escalation (caller could grant itself access) — tags now
+   applied only when they tighten the decision.
+2. `SOVEREIGN_ENV` defaulted to `dev` — now `production`.
+3. Missing tenant claim fell into `default` — now a 401; `SOVEREIGN_DEFAULT_TENANT`
+   is the explicit opt-out for single-tenant setups.
+
+Test count after fixes: 227 passed, 4 skipped. Next: merge stage-1-identity, then Stage 2.

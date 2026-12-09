@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Caller-supplied `X-Resource-Tags` could **grant** access: a role-less caller adding `public` turned a 404 into a 200 ALLOW. Caller tags are now applied only when they make the decision more restrictive than the server-derived evaluation.
+- `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
+- A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
+
 ### Added
 - **Stage 1 — Identity, tenancy, secrets**:
   - New `packages/auth` (`sovereign_auth`) package with `TokenVerifier` (JWKS fetch + TTL cache + key rotation on unknown `kid`, `iss`/`exp`/`nbf` clock-skew checks, optional `aud` with startup warning when unset, strict algorithm allowlist forbidding `alg: none`, mandatory `kid`, 16 KiB token size cap, and ordered dotted claim-path extraction for roles `roles,groups,realm_access.roles` and tenant `tenant,org_id,tid`).

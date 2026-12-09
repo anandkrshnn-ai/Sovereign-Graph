@@ -72,7 +72,9 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
-    env: Literal["dev", "staging", "production"] = Field(default="dev", validation_alias="SOVEREIGN_ENV")
+    # Fail safe: an unset SOVEREIGN_ENV must not leave a public deployment in the
+    # permissive dev posture. Development is opt-in.
+    env: Literal["dev", "staging", "production"] = Field(default="production", validation_alias="SOVEREIGN_ENV")
     host: str = Field(default="0.0.0.0", validation_alias="HOST")
     port: int = Field(default=8000, validation_alias="PORT", ge=1, le=65535)
 
@@ -110,7 +112,9 @@ class Settings(BaseSettings):
     )
 
     # Tenancy
-    default_tenant: str = Field(default="default", validation_alias="SOVEREIGN_DEFAULT_TENANT")
+    # None means "every token must carry a tenant claim". Set this only for a
+    # deliberate single-tenant deployment.
+    default_tenant: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_DEFAULT_TENANT")
 
     # Storage & guardrails
     data_dir: str = Field(default="data", validation_alias="SOVEREIGN_DATA_DIR")
@@ -133,7 +137,9 @@ class Settings(BaseSettings):
 
     @field_validator("default_tenant")
     @classmethod
-    def _validate_default_tenant(cls, v: str) -> str:
+    def _validate_default_tenant(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
         if not TENANT_ID_PATTERN.match(v):
             raise ValueError(f"invalid SOVEREIGN_DEFAULT_TENANT: {v!r}")
         return v

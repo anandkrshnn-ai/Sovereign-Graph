@@ -177,6 +177,31 @@ def _pii_types(attributes: dict, packs: list[str]) -> list[str]:
     return sorted(types)
 
 
+_DECISION_SEVERITY = {Decision.ALLOW: 0, Decision.ESCALATE: 1, Decision.REJECT: 2}
+
+
+def _evaluate_with_caller_tags(policy, base: dict, server_tags: list[str], caller_tags: list[str]):
+    """Evaluate policy, letting caller-asserted tags restrict but never grant.
+
+    ``X-Resource-Tags`` is caller-supplied, so it must not be able to widen access:
+    a role-less caller adding ``public`` previously turned a denial into an ALLOW
+    because the tag merged into the resource's own tags. The caller's tags are now
+    applied only when they make the decision *more* restrictive than the
+    server-derived evaluation.
+    """
+    from sovereign_guardrails import AccessRequest
+
+    trusted = policy.evaluate(AccessRequest(**base, resource_tags=sorted(set(server_tags))))
+    if not caller_tags:
+        return trusted
+    asserted = policy.evaluate(
+        AccessRequest(**base, resource_tags=sorted(set(server_tags) | set(caller_tags)))
+    )
+    if _DECISION_SEVERITY[asserted.decision] >= _DECISION_SEVERITY[trusted.decision]:
+        return asserted
+    return trusted
+
+
 def _route_has_dependency(route: APIRoute, dep_fn: Any) -> bool:
     """Return True if ``dep_fn`` appears anywhere in ``route``'s dependency graph."""
     stack = list(route.dependant.dependencies)
@@ -270,14 +295,14 @@ def create_app(
             return Principal(
                 subject=x_subject or "anonymous",
                 roles=_split(x_roles),
-                tenant=cfg.default_tenant,
+                tenant=cfg.default_tenant or "default",
                 extra_tags=extra_tags,
                 auth_method="dev_headers",
             )
         return Principal(
             subject="anonymous",
             roles=[],
-            tenant=cfg.default_tenant,
+            tenant=cfg.default_tenant or "default",
             extra_tags=extra_tags,
             auth_method="api_key" if cfg.api_key else "dev_anonymous",
         )
@@ -386,15 +411,17 @@ def create_app(
 
     def _authorize_write(caller: Principal, entity_id: str, tags: list[str], attributes: dict, event: str) -> list[str]:
         pii = _pii_types(attributes, policy.pii_packs)
-        decision = policy.evaluate(
-            AccessRequest(
-                subject=caller.subject,
-                roles=caller.roles,
-                tenant=caller.tenant,
-                action="write",
-                resource=f"entity:{entity_id}",
-                resource_tags=sorted(set(tags) | set(caller.extra_tags)),
-            )
+        decision = _evaluate_with_caller_tags(
+            policy,
+            {
+                "subject": caller.subject,
+                "roles": caller.roles,
+                "tenant": caller.tenant,
+                "action": "write",
+                "resource": f"entity:{entity_id}",
+            },
+            tags,
+            caller.extra_tags,
         )
         if decision.decision != Decision.ALLOW:
             audit.append(
@@ -424,16 +451,18 @@ def create_app(
         extra: Optional[dict] = None,
     ) -> dict:
         """Outbound gate: policy(read) on role + tenant + entity tags, then PII redaction."""
-        tags = sorted({t for v in versions for t in v["tags"]} | set(caller.extra_tags))
-        decision = policy.evaluate(
-            AccessRequest(
-                subject=caller.subject,
-                roles=caller.roles,
-                tenant=caller.tenant,
-                action="read",
-                resource=f"entity:{entity_id}",
-                resource_tags=tags,
-            )
+        tags = sorted({t for v in versions for t in v["tags"]})
+        decision = _evaluate_with_caller_tags(
+            policy,
+            {
+                "subject": caller.subject,
+                "roles": caller.roles,
+                "tenant": caller.tenant,
+                "action": "read",
+                "resource": f"entity:{entity_id}",
+            },
+            tags,
+            caller.extra_tags,
         )
         is_privileged = bool(privileged & set(caller.roles))
         out_versions, redactions, pii = [], 0, set()

@@ -78,3 +78,15 @@ this page wins. Last reviewed at Stage 1 — Identity, tenancy, secrets (post-v0
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.
+
+## Stage 1 review fixes (identity, tenancy, caller-supplied tags)
+- **Caller-asserted resource tags can restrict, never grant.** `X-Resource-Tags` is
+  caller-supplied, so it is applied only when it makes the policy decision *more*
+  restrictive than the server-derived evaluation. Before this, a role-less caller
+  could add `public` and turn a 404 into a 200 ALLOW. Resource tags should still
+  come from the stored entity; the header exists for dev ergonomics only.
+- **`SOVEREIGN_ENV` defaults to `production`.** Forgetting it no longer leaves a
+  deployment in the permissive dev posture; development is opt-in.
+- **A token with no tenant claim is rejected.** `SOVEREIGN_DEFAULT_TENANT` must be
+  set deliberately for a single-tenant deployment; there is no implicit shared
+  `default` bucket.

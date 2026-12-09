@@ -48,7 +48,7 @@ class Principal(BaseModel):
 
     subject: str
     roles: list[str] = Field(default_factory=list)
-    tenant: str = "default"
+    tenant: str
     extra_tags: list[str] = Field(default_factory=list)
     auth_method: str = "oidc"
 
@@ -207,7 +207,7 @@ class TokenVerifier:
         allowed_algorithms: Sequence[str] = DEFAULT_ALLOWED_ALGORITHMS,
         roles_claims: Sequence[str] = DEFAULT_ROLES_CLAIMS,
         tenant_claims: Sequence[str] = DEFAULT_TENANT_CLAIMS,
-        default_tenant: str = "default",
+        default_tenant: Optional[str] = None,
         leeway_seconds: int = DEFAULT_CLOCK_SKEW_SECONDS,
         max_token_bytes: int = DEFAULT_MAX_TOKEN_BYTES,
         jwks_client: Optional[JWKSClient] = None,
@@ -310,5 +310,9 @@ class TokenVerifier:
             raise AuthError("missing sub claim")
 
         roles = extract_roles(claims, self.roles_claims)
-        tenant = extract_tenant(claims, self.tenant_claims, default=self.default_tenant) or self.default_tenant
+        tenant = extract_tenant(claims, self.tenant_claims, default=self.default_tenant)
+        if tenant is None:
+            # Fail closed: a token with no tenant claim must not silently join a
+            # shared bucket. Configure SOVEREIGN_DEFAULT_TENANT for single-tenant setups.
+            raise AuthError("missing tenant claim")
         return Principal(subject=sub.strip(), roles=roles, tenant=tenant, auth_method="oidc")
