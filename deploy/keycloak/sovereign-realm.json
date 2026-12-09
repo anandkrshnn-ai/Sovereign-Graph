@@ -1,0 +1,88 @@
+{
+  "realm": "sovereign",
+  "enabled": true,
+  "sslRequired": "none",
+  "roles": {
+    "realm": [
+      { "name": "admin" },
+      { "name": "analyst" },
+      { "name": "compliance" },
+      { "name": "steward" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "sovereign-api",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:8000/*"],
+      "protocolMappers": [
+        {
+          "name": "tenant-attribute",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant",
+            "claim.name": "tenant",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience-sovereign-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "sovereign-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@acme.local",
+      "firstName": "Alice",
+      "lastName": "Admin",
+      "attributes": { "tenant": ["acme"] },
+      "credentials": [
+        { "type": "password", "value": "sovereign-dev", "temporary": false }
+      ],
+      "realmRoles": ["admin"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@acme.local",
+      "firstName": "Bob",
+      "lastName": "Analyst",
+      "attributes": { "tenant": ["acme"] },
+      "credentials": [
+        { "type": "password", "value": "sovereign-dev", "temporary": false }
+      ],
+      "realmRoles": ["analyst"]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "email": "carol@globex.local",
+      "firstName": "Carol",
+      "lastName": "Admin",
+      "attributes": { "tenant": ["globex"] },
+      "credentials": [
+        { "type": "password", "value": "sovereign-dev", "temporary": false }
+      ],
+      "realmRoles": ["admin"]
+    }
+  ]
+}

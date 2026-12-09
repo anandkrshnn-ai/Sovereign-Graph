@@ -1,5 +1,5 @@
 """Sovereign Graph HTTP API (FastAPI): guardrails, audit, and the governed entity slice."""
-from .app import create_app
+from .app import PUBLIC_ROUTES, create_app, find_unguarded_routes
 
 __version__ = "0.2.0"
-__all__ = ["create_app"]
+__all__ = ["PUBLIC_ROUTES", "create_app", "find_unguarded_routes"]

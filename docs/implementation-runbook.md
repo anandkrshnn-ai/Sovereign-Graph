@@ -22,6 +22,7 @@ start. Stages are ordered by dependency, not by excitement.
 | Idempotent publish to a triple store | ✅ | `store.py` (`sync`) |
 | Impact report for an ontology change | ✅ | `impact.py` |
 | Bitemporal entity memory + governed entity API | ✅ | `packages/duckdb-memory`, `packages/api` |
+| OIDC auth, startup settings & tenant isolation | ✅ | `packages/auth`, `packages/api`, `packages/duckdb-memory` |
 | Policy-governed traversal | ✅ reference, 🟡 Neo4j | `packages/neo4j-graph` |
 | Source connectors | ❌ | — |
 | Discovery (local AI) | 🟡 client only | `packages/local-ai-bridge` |
@@ -31,6 +32,33 @@ start. Stages are ordered by dependency, not by excitement.
 Two claims to protect: the bundle in git is authoritative, and every read is
 decided and audited. Anything that writes outside `sync()` breaks the first;
 anything that serves without `OKFGuard` breaks the second.
+
+---
+
+## Stage 0 — Baseline and guardrails ✅ done
+
+**Why.** Make the repository safe to extend before touching authentication, tenancy, or telemetry.
+
+**Done.**
+- Confirmed baseline on `main` (`06df512`): `make test` → 197 passed, 3 skipped; `make lint` → clean; `make bench` → exact match on all deterministic PII precision/recall numbers in README (overall 0.948 P / 1.000 R, 482 → 77 FPs).
+- Added `pytest-randomly>=3.15` and `pytest-cov>=5.0` to `[project.optional-dependencies].dev` and configured `[tool.coverage.run]` / `[tool.coverage.report]` across all seven `sovereign_*` packages.
+- Proved zero order dependence with three consecutive `pytest -q -p randomly` runs (197 passed, 3 skipped each).
+- Enforced a 91.8% coverage floor in `.github/workflows/ci.yml` (2 points below the 93.83% baseline) so coverage can only ratchet upward.
+- Added a non-blocking `dependency-audit` (`pip-audit`) job to CI and recorded the baseline in [security-baseline.md](security-baseline.md) (0 known vulnerabilities).
+- Started [progress.md](progress.md) as the cross-session handoff record.
+
+---
+
+## Stage 1 (v1.0) — Identity, tenancy, secrets ✅ done
+
+**Why.** Make caller identity cryptographically verifiable, enforce tenant isolation structurally in one repository boundary, and refuse insecure production configurations at startup.
+
+**Done.**
+- Added `packages/auth` (`sovereign_auth`) with `TokenVerifier`, `JWKSClient` (TTL cache + unknown-`kid` rotation refresh), ordered dotted claim-path extraction (`SOVEREIGN_OIDC_ROLES_CLAIM=roles,groups,realm_access.roles`, `SOVEREIGN_OIDC_TENANT_CLAIM=tenant,org_id,tid`), and single `pydantic-settings` `Settings` validated at startup.
+- Double-locked dev headers (`X-Subject` / `X-Roles` honoured only when `SOVEREIGN_ENV=dev` and `SOVEREIGN_ALLOW_DEV_HEADERS=1`), constant-time `hmac.compare_digest` for dev `SOVEREIGN_API_KEY`, and HTTP 401 `{"error": "unauthenticated"}` with zero detail leakage.
+- Logged a startup warning whenever OIDC is enabled with `SOVEREIGN_OIDC_AUDIENCE` unset.
+- Added `tenant_id` across DuckDB (`entity_versions`, composite-PK `entity_heads`, `TenantEntityRepository`), audit entries, policy `AccessRequest.tenant` / `PolicyRule.tenants`, and OKF published graph IRIs (`urn:sg:<tenant>:<bundle>`), returning `404` on cross-tenant access.
+- Added route-enumeration guardrail (`find_unguarded_routes`), PII-free audit payload test (`tests/test_pii_free_telemetry.py`), Keycloak compose service (`--profile oidc` with `deploy/keycloak/sovereign-realm.json`), and `@pytest.mark.oidc` live integration test.
 
 ---
 
@@ -55,8 +83,7 @@ happened to run next.
 
 **Result.** `pytest -q` → 182 passed, 3 skipped (was a crash). Later patches added more tests; the suite is now 191 passed, 3 skipped.
 
-**Still worth doing.** Add `pytest-randomly` so a future order dependence fails
-loudly instead of hiding.
+**Still worth doing.** Done in Stage 0: `pytest-randomly` is now in `[dev]` and active on every test run.
 
 ---
 

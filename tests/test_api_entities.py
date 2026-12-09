@@ -15,6 +15,8 @@ AADHAAR = "49183750264" + str(verhoeff_check_digit("49183750264"))
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
     monkeypatch.delenv("SOVEREIGN_PII_PACKS", raising=False)
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
     with TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:")) as client:
         yield client
 

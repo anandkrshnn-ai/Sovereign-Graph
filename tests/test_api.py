@@ -6,6 +6,7 @@ from sovereign_api import create_app
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOVEREIGN_ENV", "dev")
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
     with TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:")) as client:
         yield client

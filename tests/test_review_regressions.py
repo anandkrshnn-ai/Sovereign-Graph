@@ -155,7 +155,7 @@ def test_3_head_table_enforces_one_current_row():
     s = MemoryStore()
     s.upsert("e1", "t", {"v": 1}, now=T0)
     with pytest.raises(duckdb.ConstraintException):  # the DB itself refuses a second head
-        s.con.execute("INSERT INTO entity_heads VALUES ('e1', 999)")
+        s.con.execute("INSERT INTO entity_heads (entity_id, version_id) VALUES ('e1', 999)")
 
 
 def test_3_concurrent_writers_keep_a_single_current_row():
