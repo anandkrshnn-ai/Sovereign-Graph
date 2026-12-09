@@ -28,9 +28,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from opentelemetry.sdk.trace.export import SpanExporter
+from prometheus_client import CollectorRegistry
 from pydantic import BaseModel, Field
 
 from sovereign_auth import AuthError, Principal, Settings, TokenVerifier
@@ -56,6 +58,9 @@ from sovereign_guardrails import (
     types_for_packs,
 )
 from sovereign_osi_adapter import JoinValidationError, SemanticModel, check_answerable
+
+from .observability import ObservabilityMiddleware, create_metrics, create_tracer_provider
+from .resilience import RequestLimitMiddleware, TokenBucketRateLimiter, check_readiness
 
 load_dotenv()
 
@@ -235,6 +240,8 @@ def create_app(
     settings: Optional[Settings] = None,
     token_verifier: Optional[TokenVerifier] = None,
     repo_root: Optional[Path] = None,
+    metrics_registry: Optional[CollectorRegistry] = None,
+    span_exporter: Optional[SpanExporter] = None,
 ) -> FastAPI:
     cfg = settings or Settings()
     cfg.validate_startup(audit_path=audit_path, repo_root=repo_root)
@@ -252,6 +259,11 @@ def create_app(
     engine = GuardrailEngine(policy=policy, audit=audit)
     store = MemoryStore(db_file)
     privileged = cfg.privileged_roles_set
+    metrics = create_metrics(metrics_registry)
+    tracer_provider = create_tracer_provider(cfg.otel_exporter_otlp_endpoint, span_exporter=span_exporter)
+    rate_limiter = (
+        TokenBucketRateLimiter(cfg.rate_limit_rps, cfg.rate_limit_burst) if cfg.rate_limit_rps > 0 else None
+    )
 
     verifier = token_verifier
     if verifier is None and cfg.oidc_enabled:
@@ -269,6 +281,7 @@ def create_app(
         )
 
     def require_caller(
+        request: Request,
         authorization: Optional[str] = Header(default=None),
         x_api_key: Optional[str] = Header(default=None),
         x_subject: Optional[str] = Header(default=None),
@@ -285,34 +298,42 @@ def create_app(
                 principal = verifier.verify(token)
             except AuthError:
                 raise _UnauthenticatedError() from None
-            return principal.model_copy(update={"extra_tags": extra_tags})
+            principal = principal.model_copy(update={"extra_tags": extra_tags})
+            request.state.tenant = principal.tenant
+            return principal
 
         # Non-OIDC mode (dev/staging only; production startup refuses to reach here).
         if cfg.api_key:
             if not cfg.api_key_matches(x_api_key):
                 raise _UnauthenticatedError()
         if cfg.dev_headers_enabled:
-            return Principal(
+            principal = Principal(
                 subject=x_subject or "anonymous",
                 roles=_split(x_roles),
                 tenant=cfg.default_tenant or "default",
                 extra_tags=extra_tags,
                 auth_method="dev_headers",
             )
-        return Principal(
+            request.state.tenant = principal.tenant
+            return principal
+        principal = Principal(
             subject="anonymous",
             roles=[],
             tenant=cfg.default_tenant or "default",
             extra_tags=extra_tags,
             auth_method="api_key" if cfg.api_key else "dev_anonymous",
         )
+        request.state.tenant = principal.tenant
+        return principal
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        """Close the store on shutdown to avoid DuckDB connection / portal thread leaks."""
+    async def lifespan(app_instance: FastAPI):
+        """Close the store and flush tracing on shutdown."""
         try:
             yield
         finally:
+            app_instance.state.shutting_down = True
+            tracer_provider.shutdown()
             store.close()
 
     app = FastAPI(
@@ -324,8 +345,25 @@ def create_app(
     app.state.audit = audit
     app.state.store = store
     app.state.settings = cfg
+    app.state.metrics = metrics
+    app.state.metrics_registry = metrics.registry
+    app.state.tracer_provider = tracer_provider
+    app.state.shutting_down = False
     app.state.auth_dependency = require_caller
     secured = [Depends(require_caller)]
+
+    # Middleware order: inner RequestLimitMiddleware, outer ObservabilityMiddleware.
+    app.add_middleware(
+        RequestLimitMiddleware,
+        max_body_bytes=cfg.max_body_bytes,
+        rate_limiter=rate_limiter,
+        metrics=metrics,
+    )
+    app.add_middleware(
+        ObservabilityMiddleware,
+        metrics=metrics,
+        tracer_provider=tracer_provider,
+    )
 
     @app.exception_handler(_UnauthenticatedError)
     def _unauthenticated(_, __: _UnauthenticatedError):
@@ -339,11 +377,28 @@ def create_app(
     def _store_error(_, exc: MemoryStoreError):
         return JSONResponse(status_code=409, content={"detail": str(exc), "error": type(exc).__name__})
 
-    # ---- public liveness --------------------------------------------------------------------
+    # ---- public liveness, readiness, and metrics --------------------------------------------
     @app.get("/health")
     @app.get("/healthz")
     def health() -> dict:
         return {"status": "ok", "service": "sovereign-graph", "version": __version__}
+
+    @app.get("/readyz")
+    def readyz() -> Response:
+        ok, payload = check_readiness(
+            store,
+            audit,
+            store_url=cfg.store_url,
+            neo4j_uri=cfg.neo4j_uri,
+            timeout_seconds=cfg.readiness_timeout_seconds,
+            shutting_down=app.state.shutting_down,
+        )
+        return JSONResponse(status_code=200 if ok else 503, content=payload)
+
+    @app.get("/metrics")
+    def prometheus_metrics() -> Response:
+        payload, content_type = metrics.render()
+        return Response(content=payload, media_type=content_type)
 
     # ---- guardrails -------------------------------------------------------------------------
     def _packs(req_packs: Optional[list[str]]) -> list[str]:
@@ -382,7 +437,10 @@ def create_app(
             resource=req.resource,
             resource_tags=req.resource_tags,
         )
-        return engine.evaluate(access, content=req.content, last_updated=req.last_updated).model_dump(mode="json")
+        res = engine.evaluate(access, content=req.content, last_updated=req.last_updated)
+        metrics.policy_decisions_total.labels(decision=res.decision.decision.value, action=req.action).inc()
+        metrics.audit_appends_total.labels(event_type="policy.evaluate").inc()
+        return res.model_dump(mode="json")
 
     @app.post("/guardrails/freshness/check", dependencies=secured)
     def freshness_check(req: FreshnessCheckRequest) -> dict:
@@ -423,6 +481,7 @@ def create_app(
             tags,
             caller.extra_tags,
         )
+        metrics.policy_decisions_total.labels(decision=decision.decision.value, action="write").inc()
         if decision.decision != Decision.ALLOW:
             audit.append(
                 event,
@@ -437,6 +496,7 @@ def create_app(
                 },
                 tenant=caller.tenant,
             )
+            metrics.audit_appends_total.labels(event_type=event).inc()
             raise HTTPException(
                 status_code=403,
                 detail={"decision": decision.decision.value, "reasons": decision.reasons},
@@ -464,6 +524,7 @@ def create_app(
             tags,
             caller.extra_tags,
         )
+        metrics.policy_decisions_total.labels(decision=decision.decision.value, action="read").inc()
         is_privileged = bool(privileged & set(caller.roles))
         out_versions, redactions, pii = [], 0, set()
         if decision.decision == Decision.ALLOW:
@@ -472,6 +533,8 @@ def create_app(
                 pii |= types
                 if not is_privileged:
                     redactions += n
+                    for ptype in types:
+                        metrics.pii_redactions_total.labels(pii_type=ptype).inc()
                     v = {**v, "attributes": attrs}
                 out_versions.append(v)
         audit.append(
@@ -489,6 +552,7 @@ def create_app(
             },
             tenant=caller.tenant,
         )
+        metrics.audit_appends_total.labels(event_type=f"entity.read.{kind}").inc()
         if decision.decision == Decision.REJECT:
             # Same response as a missing entity, so a rejected caller learns nothing about existence.
             raise HTTPException(status_code=404, detail="entity not found")

@@ -128,6 +128,19 @@ class Settings(BaseSettings):
     local_ai_base_url: str = Field(default="http://localhost:11434/v1", validation_alias="LOCAL_AI_BASE_URL")
     allow_remote_llm: bool = Field(default=False, validation_alias="SOVEREIGN_ALLOW_REMOTE_LLM")
 
+    # Observability & resilience (Stage 2)
+    otel_exporter_otlp_endpoint: Optional[str] = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    max_body_bytes: int = Field(default=1_048_576, validation_alias="SOVEREIGN_MAX_BODY_BYTES", ge=1024)
+    rate_limit_rps: float = Field(default=0.0, validation_alias="SOVEREIGN_RATE_LIMIT_RPS", ge=0.0)
+    rate_limit_burst: int = Field(default=60, validation_alias="SOVEREIGN_RATE_LIMIT_BURST", ge=1)
+    store_url: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_STORE_URL")
+    neo4j_uri: Optional[str] = Field(default=None, validation_alias="NEO4J_URI")
+    readiness_timeout_seconds: float = Field(
+        default=2.0, validation_alias="SOVEREIGN_READINESS_TIMEOUT_SECONDS", gt=0.0, le=30.0
+    )
+
     @field_validator("env", mode="before")
     @classmethod
     def _normalize_env(cls, v: object) -> object:
