@@ -4,10 +4,19 @@ Updated: **2026-12-08**
 
 ## Current stage
 
-- **Stage 0 — Baseline and guardrails**: ✅ done (branch `stage-0-baseline`, forked from `main` at `06df512`)
-- **Last green code/CI commit SHA**: `c26c6e2` (`ci: enforce 91.8% coverage floor and add non-blocking pip-audit job`)
+- **Stage 0 — Baseline and guardrails**: ✅ done (branch `stage-0-baseline`, PR #1 open)
+- **Stage 1 — Identity, tenancy, secrets**: ✅ done (branch `stage-1-identity`, forked from `stage-0-baseline`)
+- **Test suite**: `220 passed, 4 skipped` (3 `@pytest.mark.neo4j` + 1 `@pytest.mark.oidc`); coverage **92.76%** across all 8 `sovereign_*` packages (floor 91.8%); `make lint` clean; `pip-audit` 0 vulnerabilities.
 
 ## What is done
+
+### Stage 1 — Identity, tenancy, secrets
+- Added `packages/auth` (`sovereign_auth`) with OIDC `TokenVerifier`, `JWKSClient` (TTL cache + unknown-`kid` rotation), ordered dotted claim-path extraction (`SOVEREIGN_OIDC_ROLES_CLAIM=roles,groups,realm_access.roles`, `SOVEREIGN_OIDC_TENANT_CLAIM=tenant,org_id,tid`), and single `pydantic-settings` `Settings` validated at startup.
+- Enforced production startup-refusal matrix (`SOVEREIGN_API_KEY=change-me`, missing `SOVEREIGN_OIDC_ISSUER`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside repo tree, non-local `LOCAL_AI_BASE_URL` when `SOVEREIGN_ALLOW_REMOTE_LLM=false`), startup warning when `SOVEREIGN_OIDC_AUDIENCE` is unset, constant-time `hmac.compare_digest` for dev API keys, and double-locked dev headers (`SOVEREIGN_ENV=dev` AND `SOVEREIGN_ALLOW_DEV_HEADERS=1`).
+- Enforced logical multi-tenancy (`tenant_id`) via `TenantEntityRepository` over DuckDB (`entity_versions`, composite-PK `entity_heads`), audit log entries, `AccessRequest.tenant` / `PolicyRule.tenants`, and OKF published graph IRIs (`urn:sg:<tenant>:<bundle>`), returning `404` on cross-tenant access.
+- Added route-enumeration guardrail (`find_unguarded_routes`) with negative test proving an unguarded route fails it, PII-free audit payload test (`tests/test_pii_free_telemetry.py`) reusable in Stage 2, Keycloak compose service (`--profile oidc` + `deploy/keycloak/sovereign-realm.json`), and `@pytest.mark.oidc` integration test.
+
+### Stage 0 — Baseline and guardrails
 
 - Verified clean baseline on `main` (`06df512`) on Python 3.12.12 (Linux x86_64).
 - Added `pytest-randomly>=3.15` and `pytest-cov>=5.0` to `[project.optional-dependencies].dev` and configured coverage across all seven `sovereign_*` packages in `pyproject.toml`.
@@ -36,10 +45,22 @@ Updated: **2026-12-08**
 
 ## What is in flight
 
-Nothing in flight. Stopped at the Stage 0 checkpoint awaiting human review before branching `stage-1-identity`.
+Nothing in flight. Stopped at the Stage 1 checkpoint awaiting human review before branching Stage 2.
 
-## Next three tasks (Stage 1 — Identity, tenancy, secrets)
+## Next three tasks (Stage 2 — Observability, resilience, and deployment)
 
-1. Build `packages/auth` (`sovereign_auth`) with OIDC `TokenVerifier` (JWKS fetch + cache + rotation, `iss`/`aud`/`exp`/`nbf`, algorithm allowlist rejecting `alg: none`, `kid` enforcement, token size cap) and FastAPI auth dependency replacing trusted `X-Subject` / `X-Roles` headers.
-2. Add single `Settings` (`pydantic-settings`) startup validation with production refusal matrix (`SOVEREIGN_API_KEY=change-me`, missing OIDC, audit log inside repo tree, remote LLM when disallowed) and constant-time `hmac.compare_digest` for dev API key.
-3. Add `tenant_id` isolation across DuckDB entity rows, audit entries, published graph IRIs, and policy evaluation context, plus cross-tenant 404 test and full route-coverage guardrail test.
+1. Structured JSON logging + OpenTelemetry tracing (import `assert_no_pii_in_mapping` from `tests/test_pii_free_telemetry.py` to verify zero PII in logs and span attributes) and Prometheus `/metrics`.
+2. `/readyz` dependency readiness checks, request body size limits, rate limiting, and graceful shutdown.
+3. Hardened `Dockerfile`, `docker-compose.yml` production overlay, and deployment guide.
+
+## Review fixes applied to stage-1-identity
+Three findings from the human review, fixed with regression tests in
+`tests/test_stage1_review_fixes.py` and `tests/test_auth.py`:
+
+1. `X-Resource-Tags` escalation (caller could grant itself access) — tags now
+   applied only when they tighten the decision.
+2. `SOVEREIGN_ENV` defaulted to `dev` — now `production`.
+3. Missing tenant claim fell into `default` — now a 401; `SOVEREIGN_DEFAULT_TENANT`
+   is the explicit opt-out for single-tenant setups.
+
+Test count after fixes: 227 passed, 4 skipped. Next: merge stage-1-identity, then Stage 2.

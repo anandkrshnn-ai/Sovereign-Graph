@@ -5,7 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Caller-supplied `X-Resource-Tags` could **grant** access: a role-less caller adding `public` turned a 404 into a 200 ALLOW. Caller tags are now applied only when they make the decision more restrictive than the server-derived evaluation.
+- `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
+- A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
+
 ### Added
+- **Stage 1 — Identity, tenancy, secrets**:
+  - New `packages/auth` (`sovereign_auth`) package with `TokenVerifier` (JWKS fetch + TTL cache + key rotation on unknown `kid`, `iss`/`exp`/`nbf` clock-skew checks, optional `aud` with startup warning when unset, strict algorithm allowlist forbidding `alg: none`, mandatory `kid`, 16 KiB token size cap, and ordered dotted claim-path extraction for roles `roles,groups,realm_access.roles` and tenant `tenant,org_id,tid`).
+  - Single `pydantic-settings` `Settings` model validated at startup with production startup-refusal checks (`SOVEREIGN_API_KEY=change-me`, missing `SOVEREIGN_OIDC_ISSUER`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside repo tree, non-local `LOCAL_AI_BASE_URL` when `SOVEREIGN_ALLOW_REMOTE_LLM=false`) and constant-time `hmac.compare_digest` for dev `SOVEREIGN_API_KEY`.
+  - Double-locked dev headers: `X-Subject` / `X-Roles` are honoured only when `SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`, and ignored in OIDC/production mode.
+  - Logical multi-tenancy (`tenant_id`) enforced via `TenantEntityRepository` over DuckDB (`entity_versions` and composite-PK `entity_heads`), tagged on audit entries, passed in `AccessRequest.tenant` (with optional `PolicyRule.tenants`), and namespaced in OKF graph IRIs (`urn:sg:<tenant>:<bundle>`). Cross-tenant access returns `404`.
+  - Route-enumeration guardrail (`find_unguarded_routes`), PII-free audit payload verification (`tests/test_pii_free_telemetry.py`), Keycloak `docker-compose.yml` profile (`--profile oidc` with `deploy/keycloak/sovereign-realm.json`), and `@pytest.mark.oidc` integration test.
+  - Runtime dependencies added: `PyJWT[crypto]>=2.8` and `pydantic-settings>=2.2`.
 - **Stage 0 baseline guardrails**: `pytest-randomly>=3.15` and `pytest-cov>=5.0` in `[dev]`, package coverage configuration across all seven `sovereign_*` packages, and a 91.8% coverage floor in CI (`.github/workflows/ci.yml`).
 - Non-blocking `dependency-audit` (`pip-audit`) CI job and `docs/security-baseline.md`.
 - `docs/progress.md` tracking baseline numbers, stage status, and next tasks across sessions.

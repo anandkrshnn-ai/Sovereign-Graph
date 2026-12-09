@@ -50,6 +50,7 @@ class PolicyRule(BaseModel):
     priority: int = 0  # informational / tie-break ordering in output
     roles: list[str] = Field(default_factory=list)  # empty = any role; supports globs
     not_roles: list[str] = Field(default_factory=list)
+    tenants: list[str] = Field(default_factory=list)  # empty = any tenant; supports globs
     actions: list[str] = Field(default_factory=list)  # empty = any action
     resource_tags: list[str] = Field(default_factory=list)  # empty = any resource
     when: RuleCondition = Field(default_factory=RuleCondition)
@@ -58,6 +59,7 @@ class PolicyRule(BaseModel):
 class AccessRequest(BaseModel):
     subject: str = "anonymous"
     roles: list[str] = Field(default_factory=list)
+    tenant: Optional[str] = None
     action: str = "read"
     resource: str = ""
     resource_tags: list[str] = Field(default_factory=list)
@@ -88,6 +90,8 @@ def rule_matches(rule: PolicyRule, req: AccessRequest, ctx: EvaluationContext) -
     if rule.roles and not _any_match(rule.roles, req.roles):
         return False
     if rule.not_roles and _any_match(rule.not_roles, req.roles):
+        return False
+    if rule.tenants and (not req.tenant or not _any_match(rule.tenants, [req.tenant])):
         return False
     if rule.actions and not _any_match(rule.actions, [req.action]):
         return False

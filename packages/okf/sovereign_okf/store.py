@@ -220,14 +220,19 @@ def _quiet_rdflib_internals():
 
 
 def sync(bundle: Bundle, store: TripleStore, *, graph: Optional[str] = None,
-         force: bool = False, validate: bool = True) -> SyncResult:
+         tenant: Optional[str] = None, force: bool = False, validate: bool = True) -> SyncResult:
     """Publish the bundle to ``store`` if — and only if — its fingerprint changed.
 
     ``validate=True`` runs the SHACL shapes first and refuses to publish a
     malformed graph. If ``pyshacl`` is not installed the check is reported as
     ``validated=None`` rather than silently claiming a pass.
     """
-    target = graph or f"urn:sg:{bundle.root.name}"
+    if graph:
+        target = graph
+    elif tenant:
+        target = f"urn:sg:{tenant}:{bundle.root.name}"
+    else:
+        target = f"urn:sg:{bundle.root.name}"
     fingerprint = bundle.fingerprint()
     turtle = compile_bundle(bundle)
 

@@ -1,21 +1,27 @@
 """FastAPI application: guardrail endpoints plus the governed entity vertical slice.
 
-Entity slice (every read and write is policy-checked and written to the hash-chained audit log)::
+Entity slice (every read and write is policy-checked, tenant-scoped, and written to the
+hash-chained audit log)::
 
-    POST /entities                      guardrail-scan payload -> policy(write) -> MemoryStore.upsert -> audit
+    POST /entities                      guardrail-scan payload -> policy(write) -> repo.upsert -> audit
     GET  /entities/{id}                 current version         -> policy(read) -> PII redaction -> audit
     GET  /entities/{id}/as-of           bitemporal point query  (valid_at, optional tx_at)
     GET  /entities/{id}/history         every version, including retired beliefs
     POST /entities/{id}/correct         transaction-time correction (idempotent)
     POST /semantic/check-answerable     osi-adapter multi-hop answerability check
 
-Caller identity comes from ``X-Subject`` and ``X-Roles`` (comma-separated) headers. These are
-*asserted*, not authenticated: put the API behind ``SOVEREIGN_API_KEY`` and a gateway that sets them
-(see docs/limitations.md -- there is no OIDC yet).
+Authentication & tenancy:
+- When ``SOVEREIGN_OIDC_ISSUER`` is configured, every non-public route requires a valid
+  ``Authorization: Bearer <jwt>`` token verified by :class:`sovereign_auth.TokenVerifier`.
+  ``sub``, ``roles``, and ``tenant`` come exclusively from verified token claims; asserted
+  headers (``X-Subject`` / ``X-Roles``) are ignored completely.
+- In ``SOVEREIGN_ENV=production``, OIDC is mandatory and unsafe defaults fail fast at startup.
+- In ``SOVEREIGN_ENV=dev`` without OIDC, ``SOVEREIGN_API_KEY`` (compared in constant time)
+  guards requests if set, and ``X-Subject`` / ``X-Roles`` are honoured only when
+  ``SOVEREIGN_ALLOW_DEV_HEADERS=1`` is also explicitly enabled.
 """
 from __future__ import annotations
 
-import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -24,9 +30,17 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
-from sovereign_duckdb_memory import MemoryStore, MemoryStoreError, TemporalConflictError, content_hash
+from sovereign_auth import AuthError, Principal, Settings, TokenVerifier
+from sovereign_duckdb_memory import (
+    MemoryStore,
+    MemoryStoreError,
+    TemporalConflictError,
+    TenantEntityRepository,
+    content_hash,
+)
 from sovereign_guardrails import (
     AccessRequest,
     AuditLog,
@@ -45,8 +59,16 @@ from sovereign_osi_adapter import JoinValidationError, SemanticModel, check_answ
 
 load_dotenv()
 
-DATA_DIR = Path(os.getenv("SOVEREIGN_DATA_DIR", Path.cwd() / "data"))
 ENTITY_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$"
+
+#: Routes that are explicitly allowed without authentication.
+PUBLIC_ROUTES: frozenset[str] = frozenset({"/health", "/healthz", "/readyz", "/metrics"})
+#: Built-in FastAPI documentation/schema routes.
+_FRAMEWORK_ROUTES: frozenset[str] = frozenset({"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
+
+
+class _UnauthenticatedError(Exception):
+    """Internal marker mapped to HTTP 401 ``{"error": "unauthenticated"}``."""
 
 
 # ---- request models ---------------------------------------------------------------------------
@@ -63,6 +85,7 @@ class PIIRedactRequest(PIIScanRequest):
 class PolicyEvaluateRequest(BaseModel):
     subject: str = "anonymous"
     roles: list[str] = Field(default_factory=list)
+    tenant: Optional[str] = None
     action: str = "read"
     resource: str = ""
     resource_tags: list[str] = Field(default_factory=list)
@@ -107,20 +130,23 @@ class CheckAnswerableRequest(BaseModel):
     strict_joins: bool = False
 
 
+# Backwards-compatible alias for callers importing Caller.
+Caller = Principal
+
+
 # ---- helpers --------------------------------------------------------------------------------
 def _split(header: Optional[str]) -> list[str]:
     return [p.strip() for p in (header or "").split(",") if p.strip()]
 
 
-class Caller(BaseModel):
-    subject: str
-    roles: list[str]
-    extra_tags: list[str]
-
-
-def get_caller(x_subject: Optional[str] = Header(default=None), x_roles: Optional[str] = Header(default=None),
-               x_resource_tags: Optional[str] = Header(default=None)) -> Caller:
-    return Caller(subject=x_subject or "anonymous", roles=_split(x_roles), extra_tags=_split(x_resource_tags))
+def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.strip().split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    token = parts[1].strip()
+    return token or None
 
 
 def _redact_value(value: Any, packs: list[str]) -> tuple[Any, int, set[str]]:
@@ -151,47 +177,159 @@ def _pii_types(attributes: dict, packs: list[str]) -> list[str]:
     return sorted(types)
 
 
-def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = None,
-               db_path: Optional[str] = None) -> FastAPI:
-    audit_file = audit_path or os.getenv("SOVEREIGN_AUDIT_LOG", str(DATA_DIR / "audit.jsonl"))
-    policy_file = policy_path or os.getenv("SOVEREIGN_POLICY_FILE")
-    db_file = db_path or os.getenv("SOVEREIGN_DUCKDB_PATH", str(DATA_DIR / "memory.duckdb"))
+_DECISION_SEVERITY = {Decision.ALLOW: 0, Decision.ESCALATE: 1, Decision.REJECT: 2}
+
+
+def _evaluate_with_caller_tags(policy, base: dict, server_tags: list[str], caller_tags: list[str]):
+    """Evaluate policy, letting caller-asserted tags restrict but never grant.
+
+    ``X-Resource-Tags`` is caller-supplied, so it must not be able to widen access:
+    a role-less caller adding ``public`` previously turned a denial into an ALLOW
+    because the tag merged into the resource's own tags. The caller's tags are now
+    applied only when they make the decision *more* restrictive than the
+    server-derived evaluation.
+    """
+    from sovereign_guardrails import AccessRequest
+
+    trusted = policy.evaluate(AccessRequest(**base, resource_tags=sorted(set(server_tags))))
+    if not caller_tags:
+        return trusted
+    asserted = policy.evaluate(
+        AccessRequest(**base, resource_tags=sorted(set(server_tags) | set(caller_tags)))
+    )
+    if _DECISION_SEVERITY[asserted.decision] >= _DECISION_SEVERITY[trusted.decision]:
+        return asserted
+    return trusted
+
+
+def _route_has_dependency(route: APIRoute, dep_fn: Any) -> bool:
+    """Return True if ``dep_fn`` appears anywhere in ``route``'s dependency graph."""
+    stack = list(route.dependant.dependencies)
+    while stack:
+        dep = stack.pop()
+        if dep.call is dep_fn:
+            return True
+        stack.extend(dep.dependencies)
+    return False
+
+
+def find_unguarded_routes(app: FastAPI) -> list[str]:
+    """Return paths of any non-public API routes missing the app's auth dependency."""
+    auth_dep = getattr(app.state, "auth_dependency", None)
+    unguarded: list[str] = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if route.path in PUBLIC_ROUTES or route.path in _FRAMEWORK_ROUTES:
+            continue
+        if auth_dep is None or not _route_has_dependency(route, auth_dep):
+            unguarded.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+    return unguarded
+
+
+def create_app(
+    audit_path: Optional[str] = None,
+    policy_path: Optional[str] = None,
+    db_path: Optional[str] = None,
+    *,
+    settings: Optional[Settings] = None,
+    token_verifier: Optional[TokenVerifier] = None,
+    repo_root: Optional[Path] = None,
+) -> FastAPI:
+    cfg = settings or Settings()
+    cfg.validate_startup(audit_path=audit_path, repo_root=repo_root)
+
+    audit_file = cfg.resolved_audit_log(audit_path)
+    policy_file = policy_path or cfg.policy_file
+    db_file = cfg.resolved_duckdb_path(db_path)
     if db_file != ":memory:":
         Path(db_file).parent.mkdir(parents=True, exist_ok=True)
+
     audit = AuditLog(audit_file)
     policy = PolicyEngine.from_file(policy_file) if policy_file else PolicyEngine()
-    env_packs = _split(os.getenv("SOVEREIGN_PII_PACKS"))
-    if env_packs:
-        policy.pii_packs = [p.upper() for p in env_packs]
+    if cfg.pii_packs_list:
+        policy.pii_packs = cfg.pii_packs_list
     engine = GuardrailEngine(policy=policy, audit=audit)
     store = MemoryStore(db_file)
-    privileged = set(_split(os.getenv("SOVEREIGN_PRIVILEGED_ROLES")) or ["admin", "compliance"])
+    privileged = cfg.privileged_roles_set
 
-    def require_key(x_api_key: Optional[str] = Header(default=None)) -> None:
-        expected = os.getenv("SOVEREIGN_API_KEY")
-        if expected and x_api_key != expected:
-            raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
+    verifier = token_verifier
+    if verifier is None and cfg.oidc_enabled:
+        assert cfg.oidc_issuer is not None
+        verifier = TokenVerifier(
+            cfg.oidc_issuer,
+            jwks_uri=cfg.oidc_jwks_uri,
+            audience=cfg.oidc_audience,
+            allowed_algorithms=cfg.allowed_algorithms_list,
+            roles_claims=cfg.roles_claim_paths,
+            tenant_claims=cfg.tenant_claim_paths,
+            default_tenant=cfg.default_tenant,
+            leeway_seconds=cfg.oidc_clock_skew_seconds,
+            max_token_bytes=cfg.oidc_max_token_bytes,
+        )
+
+    def require_caller(
+        authorization: Optional[str] = Header(default=None),
+        x_api_key: Optional[str] = Header(default=None),
+        x_subject: Optional[str] = Header(default=None),
+        x_roles: Optional[str] = Header(default=None),
+        x_resource_tags: Optional[str] = Header(default=None),
+    ) -> Principal:
+        extra_tags = _split(x_resource_tags)
+        if verifier is not None:
+            # OIDC mode (mandatory in production): X-Subject / X-Roles are ignored completely.
+            token = _extract_bearer_token(authorization)
+            if not token:
+                raise _UnauthenticatedError()
+            try:
+                principal = verifier.verify(token)
+            except AuthError:
+                raise _UnauthenticatedError() from None
+            return principal.model_copy(update={"extra_tags": extra_tags})
+
+        # Non-OIDC mode (dev/staging only; production startup refuses to reach here).
+        if cfg.api_key:
+            if not cfg.api_key_matches(x_api_key):
+                raise _UnauthenticatedError()
+        if cfg.dev_headers_enabled:
+            return Principal(
+                subject=x_subject or "anonymous",
+                roles=_split(x_roles),
+                tenant=cfg.default_tenant or "default",
+                extra_tags=extra_tags,
+                auth_method="dev_headers",
+            )
+        return Principal(
+            subject="anonymous",
+            roles=[],
+            tenant=cfg.default_tenant or "default",
+            extra_tags=extra_tags,
+            auth_method="api_key" if cfg.api_key else "dev_anonymous",
+        )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        """Close the store on shutdown.
-
-        Without this, every app instance leaks a DuckDB connection (and, in tests,
-        a portal thread). Enough leaked connections exhaust the process's thread
-        budget and the failure surfaces far from the cause -- see
-        tests/test_api_entities.py::test_pii_packs_env_toggle.
-        """
+        """Close the store on shutdown to avoid DuckDB connection / portal thread leaks."""
         try:
             yield
         finally:
             store.close()
 
-    app = FastAPI(title="Sovereign Graph", version=__version__,
-                  description="Governance and audit plane for AI agents that read enterprise data",
-                  lifespan=lifespan)
+    app = FastAPI(
+        title="Sovereign Graph",
+        version=__version__,
+        description="Governance and audit plane for AI agents that read enterprise data",
+        lifespan=lifespan,
+    )
     app.state.audit = audit
     app.state.store = store
-    secured = [Depends(require_key)]
+    app.state.settings = cfg
+    app.state.auth_dependency = require_caller
+    secured = [Depends(require_caller)]
+
+    @app.exception_handler(_UnauthenticatedError)
+    def _unauthenticated(_, __: _UnauthenticatedError):
+        return JSONResponse(status_code=401, content={"error": "unauthenticated"})
 
     @app.exception_handler(TemporalConflictError)
     def _temporal_conflict(_, exc: TemporalConflictError):
@@ -201,11 +339,13 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
     def _store_error(_, exc: MemoryStoreError):
         return JSONResponse(status_code=409, content={"detail": str(exc), "error": type(exc).__name__})
 
-    # ---- guardrails -------------------------------------------------------------------------
+    # ---- public liveness --------------------------------------------------------------------
     @app.get("/health")
+    @app.get("/healthz")
     def health() -> dict:
         return {"status": "ok", "service": "sovereign-graph", "version": __version__}
 
+    # ---- guardrails -------------------------------------------------------------------------
     def _packs(req_packs: Optional[list[str]]) -> list[str]:
         packs = req_packs if req_packs is not None else policy.pii_packs
         try:
@@ -226,26 +366,35 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
 
     @app.get("/guardrails/policy/rules", dependencies=secured)
     def policy_rules() -> dict:
-        return {"default_decision": policy.default_decision.value, "pii_packs": policy.pii_packs,
-                "rules": [r.model_dump(mode="json") for r in policy.rules]}
+        return {
+            "default_decision": policy.default_decision.value,
+            "pii_packs": policy.pii_packs,
+            "rules": [r.model_dump(mode="json") for r in policy.rules],
+        }
 
     @app.post("/guardrails/policy/evaluate", dependencies=secured)
-    def policy_evaluate(req: PolicyEvaluateRequest) -> dict:
-        access = AccessRequest(subject=req.subject, roles=req.roles, action=req.action,
-                               resource=req.resource, resource_tags=req.resource_tags)
+    def policy_evaluate(req: PolicyEvaluateRequest, caller: Principal = Depends(require_caller)) -> dict:
+        access = AccessRequest(
+            subject=req.subject,
+            roles=req.roles,
+            tenant=req.tenant or caller.tenant,
+            action=req.action,
+            resource=req.resource,
+            resource_tags=req.resource_tags,
+        )
         return engine.evaluate(access, content=req.content, last_updated=req.last_updated).model_dump(mode="json")
 
     @app.post("/guardrails/freshness/check", dependencies=secured)
     def freshness_check(req: FreshnessCheckRequest) -> dict:
         try:
-            cfg = FreshnessConfig(req.max_age_seconds, req.half_life_seconds, req.min_score, req.warn_score)
+            fcfg = FreshnessConfig(req.max_age_seconds, req.half_life_seconds, req.min_score, req.warn_score)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-        return check_freshness(req.last_updated, cfg).to_dict()
+        return check_freshness(req.last_updated, fcfg).to_dict()
 
     @app.post("/audit/log", dependencies=secured)
-    def audit_log(req: AuditLogRequest) -> dict:
-        return audit.append(req.event_type, req.actor, req.payload)
+    def audit_log(req: AuditLogRequest, caller: Principal = Depends(require_caller)) -> dict:
+        return audit.append(req.event_type, req.actor, req.payload, tenant=caller.tenant)
 
     @app.get("/audit/entries", dependencies=secured)
     def audit_entries(limit: int = Query(50, ge=1, le=1000)) -> dict:
@@ -256,28 +405,65 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
     def audit_verify() -> dict:
         return audit.verify_chain().to_dict()
 
-    # ---- entity slice -----------------------------------------------------------------------
-    def _authorize_write(caller: Caller, entity_id: str, tags: list[str], attributes: dict, event: str) -> list[str]:
-        # Writes are authorised on role + resource tags. PII in the payload is detected and recorded (types
-        # only) but does not block ingestion: storing customer data is the point; protection is applied on
-        # the outbound path (policy + redaction on every read).
+    # ---- entity slice (tenant-scoped via TenantEntityRepository) ----------------------------
+    def _repo(caller: Principal) -> TenantEntityRepository:
+        return TenantEntityRepository(store, tenant_id=caller.tenant)
+
+    def _authorize_write(caller: Principal, entity_id: str, tags: list[str], attributes: dict, event: str) -> list[str]:
         pii = _pii_types(attributes, policy.pii_packs)
-        decision = policy.evaluate(AccessRequest(subject=caller.subject, roles=caller.roles, action="write",
-                                                 resource=f"entity:{entity_id}",
-                                                 resource_tags=sorted(set(tags) | set(caller.extra_tags))))
+        decision = _evaluate_with_caller_tags(
+            policy,
+            {
+                "subject": caller.subject,
+                "roles": caller.roles,
+                "tenant": caller.tenant,
+                "action": "write",
+                "resource": f"entity:{entity_id}",
+            },
+            tags,
+            caller.extra_tags,
+        )
         if decision.decision != Decision.ALLOW:
-            audit.append(event, caller.subject, {
-                "entity_id": entity_id, "roles": caller.roles, "decision": decision.decision.value,
-                "deciding_rule": decision.deciding_rule, "pii_types": pii, "applied": False})
-            raise HTTPException(status_code=403, detail={"decision": decision.decision.value,
-                                                         "reasons": decision.reasons})
+            audit.append(
+                event,
+                caller.subject,
+                {
+                    "entity_id": entity_id,
+                    "roles": caller.roles,
+                    "decision": decision.decision.value,
+                    "deciding_rule": decision.deciding_rule,
+                    "pii_types": pii,
+                    "applied": False,
+                },
+                tenant=caller.tenant,
+            )
+            raise HTTPException(
+                status_code=403,
+                detail={"decision": decision.decision.value, "reasons": decision.reasons},
+            )
         return pii
 
-    def _read(caller: Caller, entity_id: str, versions: list[dict], kind: str, extra: Optional[dict] = None) -> dict:
-        """Outbound gate: policy(read) on role + entity tags, then PII redaction for non-privileged roles."""
-        tags = sorted({t for v in versions for t in v["tags"]} | set(caller.extra_tags))
-        decision = policy.evaluate(AccessRequest(subject=caller.subject, roles=caller.roles, action="read",
-                                                 resource=f"entity:{entity_id}", resource_tags=tags))
+    def _read(
+        caller: Principal,
+        entity_id: str,
+        versions: list[dict],
+        kind: str,
+        extra: Optional[dict] = None,
+    ) -> dict:
+        """Outbound gate: policy(read) on role + tenant + entity tags, then PII redaction."""
+        tags = sorted({t for v in versions for t in v["tags"]})
+        decision = _evaluate_with_caller_tags(
+            policy,
+            {
+                "subject": caller.subject,
+                "roles": caller.roles,
+                "tenant": caller.tenant,
+                "action": "read",
+                "resource": f"entity:{entity_id}",
+            },
+            tags,
+            caller.extra_tags,
+        )
         is_privileged = bool(privileged & set(caller.roles))
         out_versions, redactions, pii = [], 0, set()
         if decision.decision == Decision.ALLOW:
@@ -288,17 +474,33 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
                     redactions += n
                     v = {**v, "attributes": attrs}
                 out_versions.append(v)
-        audit.append(f"entity.read.{kind}", caller.subject, {
-            "entity_id": entity_id, "roles": caller.roles, "decision": decision.decision.value,
-            "deciding_rule": decision.deciding_rule, "version_ids": [v["version_id"] for v in versions],
-            "pii_types": sorted(pii), "redactions": redactions, **(extra or {})})
+        audit.append(
+            f"entity.read.{kind}",
+            caller.subject,
+            {
+                "entity_id": entity_id,
+                "roles": caller.roles,
+                "decision": decision.decision.value,
+                "deciding_rule": decision.deciding_rule,
+                "version_ids": [v["version_id"] for v in versions],
+                "pii_types": sorted(pii),
+                "redactions": redactions,
+                **(extra or {}),
+            },
+            tenant=caller.tenant,
+        )
         if decision.decision == Decision.REJECT:
             # Same response as a missing entity, so a rejected caller learns nothing about existence.
             raise HTTPException(status_code=404, detail="entity not found")
         if decision.decision == Decision.ESCALATE:
             raise HTTPException(status_code=403, detail={"decision": "ESCALATE", "reasons": decision.reasons})
-        body = {"entity_id": entity_id, "decision": "ALLOW", "redacted": redactions > 0, "redactions": redactions,
-                "audit_head": audit.head()}
+        body = {
+            "entity_id": entity_id,
+            "decision": "ALLOW",
+            "redacted": redactions > 0,
+            "redactions": redactions,
+            "audit_head": audit.head(),
+        }
         return body | {"versions": [_public(v) for v in out_versions]}
 
     def _public(v: dict) -> dict:
@@ -307,55 +509,118 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
             d[k] = v[k].isoformat() if v[k] is not None else None
         return d
 
-    def _not_found(caller: Caller, entity_id: str, kind: str) -> HTTPException:
-        audit.append(f"entity.read.{kind}", caller.subject, {"entity_id": entity_id, "roles": caller.roles,
-                                                              "decision": None, "found": False})
+    def _not_found(caller: Principal, entity_id: str, kind: str) -> HTTPException:
+        audit.append(
+            f"entity.read.{kind}",
+            caller.subject,
+            {"entity_id": entity_id, "roles": caller.roles, "decision": None, "found": False},
+            tenant=caller.tenant,
+        )
         return HTTPException(status_code=404, detail="entity not found")
 
     @app.post("/entities", dependencies=secured, status_code=201)
-    def write_entity(req: EntityWriteRequest, caller: Caller = Depends(get_caller)) -> dict:
+    def write_entity(req: EntityWriteRequest, caller: Principal = Depends(require_caller)) -> dict:
         pii = _authorize_write(caller, req.entity_id, req.tags, req.attributes, "entity.write")
+        repo = _repo(caller)
         try:
-            vid = store.upsert(req.entity_id, req.entity_type, req.attributes, valid_from=req.valid_from,
-                               tags=req.tags, source=req.source, half_life_seconds=req.half_life_seconds)
+            vid = repo.upsert(
+                req.entity_id,
+                req.entity_type,
+                req.attributes,
+                valid_from=req.valid_from,
+                tags=req.tags,
+                source=req.source,
+                half_life_seconds=req.half_life_seconds,
+            )
         except MemoryStoreError as e:
-            audit.append("entity.write", caller.subject, {"entity_id": req.entity_id, "roles": caller.roles,
-                                                          "decision": "ALLOW", "applied": False,
-                                                          "error": type(e).__name__})
+            audit.append(
+                "entity.write",
+                caller.subject,
+                {
+                    "entity_id": req.entity_id,
+                    "roles": caller.roles,
+                    "decision": "ALLOW",
+                    "applied": False,
+                    "error": type(e).__name__,
+                },
+                tenant=caller.tenant,
+            )
             raise
-        entry = audit.append("entity.write", caller.subject, {
-            "entity_id": req.entity_id, "roles": caller.roles, "decision": "ALLOW", "applied": True,
-            "version_id": vid, "changed": vid is not None, "pii_types": pii, "tags": req.tags,
-            "content_sha256": content_hash(req.entity_type, req.attributes)})
-        return {"entity_id": req.entity_id, "version_id": vid, "changed": vid is not None, "pii_types": pii,
-                "audit_hash": entry["hash"]}
+        entry = audit.append(
+            "entity.write",
+            caller.subject,
+            {
+                "entity_id": req.entity_id,
+                "roles": caller.roles,
+                "decision": "ALLOW",
+                "applied": True,
+                "version_id": vid,
+                "changed": vid is not None,
+                "pii_types": pii,
+                "tags": req.tags,
+                "content_sha256": content_hash(req.entity_type, req.attributes),
+            },
+            tenant=caller.tenant,
+        )
+        return {
+            "entity_id": req.entity_id,
+            "version_id": vid,
+            "changed": vid is not None,
+            "pii_types": pii,
+            "audit_hash": entry["hash"],
+        }
 
     @app.post("/entities/{entity_id}/correct", dependencies=secured)
-    def correct_entity(entity_id: str, req: EntityCorrectRequest, caller: Caller = Depends(get_caller)) -> dict:
-        cur = store.current(entity_id)
+    def correct_entity(
+        entity_id: str, req: EntityCorrectRequest, caller: Principal = Depends(require_caller)
+    ) -> dict:
+        repo = _repo(caller)
+        cur = repo.current(entity_id)
         if cur is None:
             raise _not_found(caller, entity_id, "correct")
         pii = _authorize_write(caller, entity_id, cur["tags"], req.attributes, "entity.correct")
-        vid = store.correct(entity_id, req.attributes, source=req.source)
-        entry = audit.append("entity.correct", caller.subject, {
-            "entity_id": entity_id, "roles": caller.roles, "decision": "ALLOW", "applied": True,
-            "replaced_version_id": cur["version_id"] if vid else None, "version_id": vid,
-            "changed": vid is not None, "pii_types": pii})
-        return {"entity_id": entity_id, "version_id": vid, "changed": vid is not None, "pii_types": pii,
-                "audit_hash": entry["hash"]}
+        vid = repo.correct(entity_id, req.attributes, source=req.source)
+        entry = audit.append(
+            "entity.correct",
+            caller.subject,
+            {
+                "entity_id": entity_id,
+                "roles": caller.roles,
+                "decision": "ALLOW",
+                "applied": True,
+                "replaced_version_id": cur["version_id"] if vid else None,
+                "version_id": vid,
+                "changed": vid is not None,
+                "pii_types": pii,
+            },
+            tenant=caller.tenant,
+        )
+        return {
+            "entity_id": entity_id,
+            "version_id": vid,
+            "changed": vid is not None,
+            "pii_types": pii,
+            "audit_hash": entry["hash"],
+        }
 
     @app.get("/entities/{entity_id}", dependencies=secured)
-    def get_entity(entity_id: str, caller: Caller = Depends(get_caller)) -> dict:
-        cur = store.current(entity_id)
+    def get_entity(entity_id: str, caller: Principal = Depends(require_caller)) -> dict:
+        repo = _repo(caller)
+        cur = repo.current(entity_id)
         if cur is None:
             raise _not_found(caller, entity_id, "current")
         body = _read(caller, entity_id, [cur], "current")
-        return {**body, "entity": body["versions"][0], "freshness": store.freshness(entity_id)}
+        return {**body, "entity": body["versions"][0], "freshness": repo.freshness(entity_id)}
 
     @app.get("/entities/{entity_id}/as-of", dependencies=secured)
-    def get_entity_as_of(entity_id: str, valid_at: datetime, tx_at: Optional[datetime] = None,
-                         caller: Caller = Depends(get_caller)) -> dict:
-        v = store.as_of(entity_id, valid_at, tx_at)
+    def get_entity_as_of(
+        entity_id: str,
+        valid_at: datetime,
+        tx_at: Optional[datetime] = None,
+        caller: Principal = Depends(require_caller),
+    ) -> dict:
+        repo = _repo(caller)
+        v = repo.as_of(entity_id, valid_at, tx_at)
         extra = {"valid_at": valid_at.isoformat(), "tx_at": tx_at.isoformat() if tx_at else None}
         if v is None:
             raise _not_found(caller, entity_id, "as_of")
@@ -363,25 +628,41 @@ def create_app(audit_path: Optional[str] = None, policy_path: Optional[str] = No
         return {**body, "entity": body["versions"][0], **extra}
 
     @app.get("/entities/{entity_id}/history", dependencies=secured)
-    def get_entity_history(entity_id: str, caller: Caller = Depends(get_caller)) -> dict:
-        versions = store.history(entity_id)
+    def get_entity_history(entity_id: str, caller: Principal = Depends(require_caller)) -> dict:
+        repo = _repo(caller)
+        versions = repo.history(entity_id)
         if not versions:
             raise _not_found(caller, entity_id, "history")
         return _read(caller, entity_id, versions, "history")
 
     @app.post("/semantic/check-answerable", dependencies=secured)
-    def semantic_check_answerable(req: CheckAnswerableRequest, caller: Caller = Depends(get_caller)) -> dict:
+    def semantic_check_answerable(
+        req: CheckAnswerableRequest, caller: Principal = Depends(require_caller)
+    ) -> dict:
         try:
             model = SemanticModel.model_validate(req.model)
-            result = check_answerable(model, req.metrics, req.dimensions, require_certified=req.require_certified,
-                                      strict_joins=req.strict_joins)
+            result = check_answerable(
+                model,
+                req.metrics,
+                req.dimensions,
+                require_certified=req.require_certified,
+                strict_joins=req.strict_joins,
+            )
         except JoinValidationError as e:
             raise HTTPException(status_code=422, detail={"error": "invalid_joins", "problems": e.problems})
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-        audit.append("semantic.check_answerable", caller.subject, {
-            "model": model.name, "metrics": req.metrics, "dimensions": req.dimensions,
-            "answerable": result["answerable"]})
+        audit.append(
+            "semantic.check_answerable",
+            caller.subject,
+            {
+                "model": model.name,
+                "metrics": req.metrics,
+                "dimensions": req.dimensions,
+                "answerable": result["answerable"],
+            },
+            tenant=caller.tenant,
+        )
         return result
 
     return app

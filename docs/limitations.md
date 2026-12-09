@@ -1,7 +1,7 @@
 # Limitations
 
 What Sovereign Graph does **not** do yet, stated plainly. If a claim elsewhere in this repo conflicts with this page,
-this page wins. Last reviewed at Stage 0 baseline (post-v0.2.0, 2026-12-08).
+this page wins. Last reviewed at Stage 1 — Identity, tenancy, secrets (post-v0.2.0, 2026-12-08).
 
 ## Data protection
 - **Regex PII detection is not a compliance guarantee.** Detectors are patterns plus checksums (Luhn, Verhoeff, GSTIN
@@ -36,11 +36,9 @@ this page wins. Last reviewed at Stage 0 baseline (post-v0.2.0, 2026-12-08).
   unreliable `flock` (some NFS setups) are not supported.
 
 ## Identity and tenancy
-- **No OIDC / SSO.** Caller identity comes from `X-Subject` and `X-Roles` headers, which the API trusts. Run it behind
-  a gateway that authenticates users and sets those headers, plus `SOVEREIGN_API_KEY`. The API key is a single shared
-  secret.
-- **No multi-tenant isolation.** One process serves one trust domain. There is no per-tenant store, key or log.
-- No rate limiting, no request size limits beyond FastAPI defaults.
+- **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`, but not yet wired into a default CI job.
+- **Logical multi-tenancy, not physical isolation.** `tenant_id` (from verified token claims) isolates DuckDB entity rows via `TenantEntityRepository` (cross-tenant access returns `404`), tags audit entries, scopes policy rules, and namespaces published OKF graph IRIs (`urn:sg:<tenant>:<bundle>`). All tenants still share one DuckDB file and one audit log file; there is no per-tenant encryption key or physical store separation yet.
+- **No rate limiting or custom request-size limits yet** (beyond the 16 KiB bearer token size cap and FastAPI defaults). Planned for Stage 2.
 
 ## Storage and scale
 - **DuckDB is single-process.** Run the API with one worker (`uvicorn main:app --workers 1`); a DuckDB file can only be
@@ -80,3 +78,15 @@ this page wins. Last reviewed at Stage 0 baseline (post-v0.2.0, 2026-12-08).
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.
+
+## Stage 1 review fixes (identity, tenancy, caller-supplied tags)
+- **Caller-asserted resource tags can restrict, never grant.** `X-Resource-Tags` is
+  caller-supplied, so it is applied only when it makes the policy decision *more*
+  restrictive than the server-derived evaluation. Before this, a role-less caller
+  could add `public` and turn a 404 into a 200 ALLOW. Resource tags should still
+  come from the stored entity; the header exists for dev ergonomics only.
+- **`SOVEREIGN_ENV` defaults to `production`.** Forgetting it no longer leaves a
+  deployment in the permissive dev posture; development is opt-in.
+- **A token with no tenant claim is rejected.** `SOVEREIGN_DEFAULT_TENANT` must be
+  set deliberately for a single-tenant deployment; there is no implicit shared
+  `default` bucket.

@@ -15,6 +15,8 @@ dependencies = [
   "duckdb>=1.0",
   "neo4j>=5.20",
   "pydantic>=2.6",
+  "pydantic-settings>=2.2",
+  "PyJWT[crypto]>=2.8",
   "python-dotenv>=1.0",
   "httpx>=0.27",
 ]
@@ -38,6 +40,7 @@ dev = [
 [tool.setuptools]
 packages = [
   "sovereign_api",
+  "sovereign_auth",
   "sovereign_guardrails",
   "sovereign_duckdb_memory",
   "sovereign_neo4j_graph",
@@ -48,6 +51,7 @@ packages = [
 
 [tool.setuptools.package-dir]
 sovereign_api = "packages/api/sovereign_api"
+sovereign_auth = "packages/auth/sovereign_auth"
 sovereign_guardrails = "packages/guardrails/sovereign_guardrails"
 sovereign_duckdb_memory = "packages/duckdb-memory/sovereign_duckdb_memory"
 sovereign_neo4j_graph = "packages/neo4j-graph/sovereign_neo4j_graph"
@@ -60,11 +64,13 @@ testpaths = ["tests"]
 markers = [
   "neo4j: integration tests that need a live Neo4j (set NEO4J_URI; skipped when unreachable)",
   "store: publish tests against a triple store (set SOVEREIGN_STORE_URL; an in-process store is used otherwise)",
+  "oidc: integration tests that need a live OIDC provider such as Keycloak (set SOVEREIGN_OIDC_ISSUER; skipped when unreachable)",
 ]
 
 [tool.coverage.run]
 source = [
   "sovereign_api",
+  "sovereign_auth",
   "sovereign_guardrails",
   "sovereign_duckdb_memory",
   "sovereign_neo4j_graph",
@@ -90,6 +96,7 @@ ignore = ["E402", "E501"]
 [tool.ruff.lint.isort]
 known-first-party = [
   "sovereign_api",
+  "sovereign_auth",
   "sovereign_guardrails",
   "sovereign_duckdb_memory",
   "sovereign_neo4j_graph",

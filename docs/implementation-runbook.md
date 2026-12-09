@@ -22,6 +22,7 @@ start. Stages are ordered by dependency, not by excitement.
 | Idempotent publish to a triple store | ✅ | `store.py` (`sync`) |
 | Impact report for an ontology change | ✅ | `impact.py` |
 | Bitemporal entity memory + governed entity API | ✅ | `packages/duckdb-memory`, `packages/api` |
+| OIDC auth, startup settings & tenant isolation | ✅ | `packages/auth`, `packages/api`, `packages/duckdb-memory` |
 | Policy-governed traversal | ✅ reference, 🟡 Neo4j | `packages/neo4j-graph` |
 | Source connectors | ❌ | — |
 | Discovery (local AI) | 🟡 client only | `packages/local-ai-bridge` |
@@ -45,6 +46,19 @@ anything that serves without `OKFGuard` breaks the second.
 - Enforced a 91.8% coverage floor in `.github/workflows/ci.yml` (2 points below the 93.83% baseline) so coverage can only ratchet upward.
 - Added a non-blocking `dependency-audit` (`pip-audit`) job to CI and recorded the baseline in [security-baseline.md](security-baseline.md) (0 known vulnerabilities).
 - Started [progress.md](progress.md) as the cross-session handoff record.
+
+---
+
+## Stage 1 (v1.0) — Identity, tenancy, secrets ✅ done
+
+**Why.** Make caller identity cryptographically verifiable, enforce tenant isolation structurally in one repository boundary, and refuse insecure production configurations at startup.
+
+**Done.**
+- Added `packages/auth` (`sovereign_auth`) with `TokenVerifier`, `JWKSClient` (TTL cache + unknown-`kid` rotation refresh), ordered dotted claim-path extraction (`SOVEREIGN_OIDC_ROLES_CLAIM=roles,groups,realm_access.roles`, `SOVEREIGN_OIDC_TENANT_CLAIM=tenant,org_id,tid`), and single `pydantic-settings` `Settings` validated at startup.
+- Double-locked dev headers (`X-Subject` / `X-Roles` honoured only when `SOVEREIGN_ENV=dev` and `SOVEREIGN_ALLOW_DEV_HEADERS=1`), constant-time `hmac.compare_digest` for dev `SOVEREIGN_API_KEY`, and HTTP 401 `{"error": "unauthenticated"}` with zero detail leakage.
+- Logged a startup warning whenever OIDC is enabled with `SOVEREIGN_OIDC_AUDIENCE` unset.
+- Added `tenant_id` across DuckDB (`entity_versions`, composite-PK `entity_heads`, `TenantEntityRepository`), audit entries, policy `AccessRequest.tenant` / `PolicyRule.tenants`, and OKF published graph IRIs (`urn:sg:<tenant>:<bundle>`), returning `404` on cross-tenant access.
+- Added route-enumeration guardrail (`find_unguarded_routes`), PII-free audit payload test (`tests/test_pii_free_telemetry.py`), Keycloak compose service (`--profile oidc` with `deploy/keycloak/sovereign-realm.json`), and `@pytest.mark.oidc` live integration test.
 
 ---
 
