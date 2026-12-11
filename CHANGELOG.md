@@ -10,7 +10,20 @@ All notable changes to this project are documented here. The format follows
 - `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
 - A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
 
+### Fixed
+- Chunked request bodies now return **413** instead of `400 There was an error parsing the body`: the limit is enforced by reading up to the limit and replaying the body, so FastAPI's body-parse error handling no longer swallows the signal.
+- `/metrics` can be protected with `SOVEREIGN_METRICS_TOKEN` (default remains open; restrict at the ingress).
+- Rate-limited requests are now counted after routing, so a 429 appears in `sovereign_http_requests_total` and the access log as well.
+
 ### Added
+- **Stage 2 — Observability, resilience, and deployment**:
+  - Per-app Prometheus/OpenMetrics registry (`create_metrics`, exposed on `app.state.metrics_registry` and served at `GET /metrics` with `trace_id` exemplars) — avoids global registry duplicate-timeseries collisions across tests.
+  - OpenTelemetry tracing (`create_tracer_provider`, `ObservabilityMiddleware`) using FastAPI route templates (`/entities/{entity_id}`) for both span attributes and Prometheus `route` labels (preventing entity-ID cardinality explosion), with zero outbound network calls when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset.
+  - Structured PII-free JSON access logs (`sovereign_api.access`) correlated with traces and metrics via `trace_id` / `X-Trace-Id` / `X-Request-Id`, verified with `assert_no_pii_in_mapping` over both exported spans and log records.
+  - Readiness probe (`GET /readyz`) checking DuckDB, audit log path, and configured `SOVEREIGN_STORE_URL` / `NEO4J_URI` (returns `503` naming failing components when unreachable), plus graceful shutdown draining.
+  - Resilience controls: request body size limit (`SOVEREIGN_MAX_BODY_BYTES`, HTTP `413`) and per-client token-bucket rate limiter (`SOVEREIGN_RATE_LIMIT_RPS` / `SOVEREIGN_RATE_LIMIT_BURST`, HTTP `429` with `Retry-After`, exempting `/health`, `/healthz`, `/readyz`, `/metrics`).
+  - Hardened multi-stage `Dockerfile` (non-root UID 10001, `--workers 1`), `.dockerignore`, `docker-compose.prod.yml` production overlay, and `docs/deployment.md`.
+  - Runtime dependencies added: `prometheus-client>=0.20`, `opentelemetry-api>=1.25`, `opentelemetry-sdk>=1.25`, `opentelemetry-exporter-otlp-proto-http>=1.25`.
 - **Stage 1 — Identity, tenancy, secrets**:
   - New `packages/auth` (`sovereign_auth`) package with `TokenVerifier` (JWKS fetch + TTL cache + key rotation on unknown `kid`, `iss`/`exp`/`nbf` clock-skew checks, optional `aud` with startup warning when unset, strict algorithm allowlist forbidding `alg: none`, mandatory `kid`, 16 KiB token size cap, and ordered dotted claim-path extraction for roles `roles,groups,realm_access.roles` and tenant `tenant,org_id,tid`).
   - Single `pydantic-settings` `Settings` model validated at startup with production startup-refusal checks (`SOVEREIGN_API_KEY=change-me`, missing `SOVEREIGN_OIDC_ISSUER`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside repo tree, non-local `LOCAL_AI_BASE_URL` when `SOVEREIGN_ALLOW_REMOTE_LLM=false`) and constant-time `hmac.compare_digest` for dev `SOVEREIGN_API_KEY`.

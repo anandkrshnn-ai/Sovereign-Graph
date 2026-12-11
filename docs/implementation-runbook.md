@@ -23,6 +23,7 @@ start. Stages are ordered by dependency, not by excitement.
 | Impact report for an ontology change | ✅ | `impact.py` |
 | Bitemporal entity memory + governed entity API | ✅ | `packages/duckdb-memory`, `packages/api` |
 | OIDC auth, startup settings & tenant isolation | ✅ | `packages/auth`, `packages/api`, `packages/duckdb-memory` |
+| Observability, readiness, resilience & Docker | ✅ | `packages/api/sovereign_api/observability.py`, `resilience.py`, `Dockerfile`, `docker-compose.prod.yml` |
 | Policy-governed traversal | ✅ reference, 🟡 Neo4j | `packages/neo4j-graph` |
 | Source connectors | ❌ | — |
 | Discovery (local AI) | 🟡 client only | `packages/local-ai-bridge` |
@@ -59,6 +60,18 @@ anything that serves without `OKFGuard` breaks the second.
 - Logged a startup warning whenever OIDC is enabled with `SOVEREIGN_OIDC_AUDIENCE` unset.
 - Added `tenant_id` across DuckDB (`entity_versions`, composite-PK `entity_heads`, `TenantEntityRepository`), audit entries, policy `AccessRequest.tenant` / `PolicyRule.tenants`, and OKF published graph IRIs (`urn:sg:<tenant>:<bundle>`), returning `404` on cross-tenant access.
 - Added route-enumeration guardrail (`find_unguarded_routes`), PII-free audit payload test (`tests/test_pii_free_telemetry.py`), Keycloak compose service (`--profile oidc` with `deploy/keycloak/sovereign-realm.json`), and `@pytest.mark.oidc` live integration test.
+
+---
+
+## Stage 2 (v1.0) — Observability, resilience, and deployment ✅ done
+
+**Why.** Make every request observable without leaking PII or phoning home, expose honest readiness probes, protect the API from oversized payloads and bursts, and ship a hardened container deployment.
+
+**Done.**
+- Added `packages/api/sovereign_api/observability.py` with per-app Prometheus `CollectorRegistry` factory (`GET /metrics` in OpenMetrics format with `trace_id` exemplars), OpenTelemetry `TracerProvider` (zero exporters when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset), route-template normalization (`/entities/{entity_id}`), and structured PII-free JSON access logs (`sovereign_api.access`).
+- Added `packages/api/sovereign_api/resilience.py` with `GET /readyz` dependency checks (DuckDB, audit log, optional `SOVEREIGN_STORE_URL` / `NEO4J_URI`, returning `503` naming failing components), request body size limit (`413`), and token-bucket rate limiter (`429`).
+- Added hardened multi-stage `Dockerfile`, `.dockerignore`, `docker-compose.prod.yml`, and `docs/deployment.md`.
+- Verified correlated `trace_id` across trace/metric/log, PII-free spans and logs (`assert_no_pii_in_mapping`), single-label route cardinality, structural socket-level no-egress, and negative `/readyz` `503` in `tests/test_stage2_observability.py`.
 
 ---
 

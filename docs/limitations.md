@@ -1,7 +1,7 @@
 # Limitations
 
 What Sovereign Graph does **not** do yet, stated plainly. If a claim elsewhere in this repo conflicts with this page,
-this page wins. Last reviewed at Stage 1 — Identity, tenancy, secrets (post-v0.2.0, 2026-12-08).
+this page wins. Last reviewed at Stage 2 — Observability, resilience, and deployment (post-v0.2.0, 2026-12-09).
 
 ## Data protection
 - **Regex PII detection is not a compliance guarantee.** Detectors are patterns plus checksums (Luhn, Verhoeff, GSTIN
@@ -38,7 +38,8 @@ this page wins. Last reviewed at Stage 1 — Identity, tenancy, secrets (post-v0
 ## Identity and tenancy
 - **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`, but not yet wired into a default CI job.
 - **Logical multi-tenancy, not physical isolation.** `tenant_id` (from verified token claims) isolates DuckDB entity rows via `TenantEntityRepository` (cross-tenant access returns `404`), tags audit entries, scopes policy rules, and namespaces published OKF graph IRIs (`urn:sg:<tenant>:<bundle>`). All tenants still share one DuckDB file and one audit log file; there is no per-tenant encryption key or physical store separation yet.
-- **No rate limiting or custom request-size limits yet** (beyond the 16 KiB bearer token size cap and FastAPI defaults). Planned for Stage 2.
+- **In-process rate limiting and request size limits.** `SOVEREIGN_MAX_BODY_BYTES` (default 1 MiB, HTTP `413`) and `SOVEREIGN_RATE_LIMIT_RPS` / `SOVEREIGN_RATE_LIMIT_BURST` (token bucket, HTTP `429`) are enforced in-process. Rate limits are per-process and per-client IP (no distributed Redis/gateway backing yet).
+- **Observability is zero-egress by default.** Structured JSON access logs, OpenTelemetry trace/span IDs, and Prometheus/OpenMetrics `/metrics` (with `trace_id` exemplars) run locally with zero outbound connections unless `OTEL_EXPORTER_OTLP_ENDPOINT` is explicitly set. `/readyz` probes DuckDB, audit path, and configured `SOVEREIGN_STORE_URL` / `NEO4J_URI`.
 
 ## Storage and scale
 - **DuckDB is single-process.** Run the API with one worker (`uvicorn main:app --workers 1`); a DuckDB file can only be
@@ -90,3 +91,16 @@ attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed 
 - **A token with no tenant claim is rejected.** `SOVEREIGN_DEFAULT_TENANT` must be
   set deliberately for a single-tenant deployment; there is no implicit shared
   `default` bucket.
+
+## Stage 2 review fixes (observability)
+- **Streamed bodies now return 413, not 400.** The body limit used to raise inside
+  `receive()`, which FastAPI's bare `except Exception` converted into
+  `400 There was an error parsing the body`; the middleware's 413 branch was
+  unreachable for chunked requests. The body is now read up to the limit and
+  replayed downstream. Memory remains bounded by `SOVEREIGN_MAX_BODY_BYTES`.
+- **`/metrics` is unauthenticated by default.** It exposes route names, volumes,
+  decision counts and PII-redaction counts by type. Set `SOVEREIGN_METRICS_TOKEN`
+  to require `X-Metrics-Token`, or restrict the path at the ingress.
+- **Rate-limited requests are counted with `route="unmatched"`.** The limiter runs
+  before routing, so the endpoint being hammered is not recoverable at that layer;
+  the 429 is still traced and logged.

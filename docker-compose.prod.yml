@@ -1,0 +1,52 @@
+# Production overlay for Sovereign Graph.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api
+#
+# Required environment variables:
+#   SOVEREIGN_OIDC_ISSUER   (e.g. https://idp.example.com/realms/sovereign)
+#   SOVEREIGN_OIDC_AUDIENCE (e.g. sovereign-api)
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sovereign-graph:local
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    environment:
+      SOVEREIGN_ENV: production
+      SOVEREIGN_OIDC_ISSUER: ${SOVEREIGN_OIDC_ISSUER:?Set SOVEREIGN_OIDC_ISSUER for production}
+      SOVEREIGN_OIDC_AUDIENCE: ${SOVEREIGN_OIDC_AUDIENCE:-sovereign-api}
+      SOVEREIGN_DATA_DIR: /var/lib/sovereign
+      SOVEREIGN_AUDIT_LOG: /var/lib/sovereign/audit.jsonl
+      SOVEREIGN_DUCKDB_PATH: /var/lib/sovereign/memory.duckdb
+      SOVEREIGN_ALLOW_REMOTE_LLM: ${SOVEREIGN_ALLOW_REMOTE_LLM:-false}
+      SOVEREIGN_MAX_BODY_BYTES: ${SOVEREIGN_MAX_BODY_BYTES:-1048576}
+      SOVEREIGN_RATE_LIMIT_RPS: ${SOVEREIGN_RATE_LIMIT_RPS:-50}
+      SOVEREIGN_RATE_LIMIT_BURST: ${SOVEREIGN_RATE_LIMIT_BURST:-100}
+      # Optional: set OTEL_EXPORTER_OTLP_ENDPOINT to enable OTLP trace export (disabled by default).
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - sovereign-data:/var/lib/sovereign
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  sovereign-data:

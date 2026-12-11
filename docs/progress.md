@@ -1,14 +1,21 @@
 # Sovereign Graph v1.0 — Progress
 
-Updated: **2026-12-08**
+Updated: **2026-12-09**
 
 ## Current stage
 
-- **Stage 0 — Baseline and guardrails**: ✅ done (branch `stage-0-baseline`, PR #1 open)
-- **Stage 1 — Identity, tenancy, secrets**: ✅ done (branch `stage-1-identity`, forked from `stage-0-baseline`)
-- **Test suite**: `220 passed, 4 skipped` (3 `@pytest.mark.neo4j` + 1 `@pytest.mark.oidc`); coverage **92.76%** across all 8 `sovereign_*` packages (floor 91.8%); `make lint` clean; `pip-audit` 0 vulnerabilities.
+- **Stage 0 — Baseline and guardrails**: ✅ done (merged via PR #1)
+- **Stage 1 — Identity, tenancy, secrets**: ✅ done (merged via PR #2)
+- **Stage 2 — Observability, resilience, and deployment**: ✅ done (branch `stage-2-observability`, branched from merged `main` at `1ef20c6`)
+- **Test suite**: `236 passed, 4 skipped` (3 `@pytest.mark.neo4j` + 1 `@pytest.mark.oidc`); coverage **92.22%** across all 8 `sovereign_*` packages (floor 91.8%); `make lint` clean; `pip-audit` 0 vulnerabilities.
 
 ## What is done
+
+### Stage 2 — Observability, resilience, and deployment
+- Added per-app Prometheus `CollectorRegistry` (`app.state.metrics_registry`, `GET /metrics` in OpenMetrics format with `trace_id` exemplars), OpenTelemetry tracing (`ObservabilityMiddleware`) with route-template labels (`/entities/{entity_id}`), and correlated PII-free JSON access logs (`sovereign_api.access`).
+- Added `GET /readyz` readiness probe (DuckDB, audit log path, optional `SOVEREIGN_STORE_URL` and `NEO4J_URI`; returns `503` naming failing components), request body size limit (`SOVEREIGN_MAX_BODY_BYTES` -> `413`), and token-bucket rate limiter (`SOVEREIGN_RATE_LIMIT_RPS` / `SOVEREIGN_RATE_LIMIT_BURST` -> `429`).
+- Added hardened multi-stage `Dockerfile` (non-root UID 10001, `--workers 1`), `.dockerignore`, `docker-compose.prod.yml`, and `docs/deployment.md`.
+- Added `tests/test_stage2_observability.py`: correlated `trace_id` across trace/metric/log, `assert_no_pii_in_mapping` over spans and JSON logs, route-template cardinality test, per-app registry isolation test, structural socket-level no-egress test when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, and negative `/readyz` `503` test against a dead port.
 
 ### Stage 1 — Identity, tenancy, secrets
 - Added `packages/auth` (`sovereign_auth`) with OIDC `TokenVerifier`, `JWKSClient` (TTL cache + unknown-`kid` rotation), ordered dotted claim-path extraction (`SOVEREIGN_OIDC_ROLES_CLAIM=roles,groups,realm_access.roles`, `SOVEREIGN_OIDC_TENANT_CLAIM=tenant,org_id,tid`), and single `pydantic-settings` `Settings` validated at startup.

@@ -6,6 +6,7 @@ and span attributes.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -14,6 +15,17 @@ from fastapi.testclient import TestClient
 
 from sovereign_api import create_app
 from sovereign_guardrails import scan_text
+
+_HEX_ID_KEYS = frozenset({
+    "trace_id",
+    "span_id",
+    "request_id",
+    "sovereign.request_id",
+    "hash",
+    "prev_hash",
+    "content_sha256",
+})
+_LOWER_HEX_ID_RE = re.compile(r"^[0-9a-f]{16,64}$")
 
 SAMPLE_PII_ATTRIBUTES = {
     "name": "Priya Sharma",
@@ -43,6 +55,11 @@ def assert_no_pii_in_mapping(data: Any, *, packs: Sequence[str] = ("US", "IN")) 
     """Assert that no string anywhere in ``data`` contains detectable PII."""
     leaks: list[str] = []
     for path, text in _iter_strings(data):
+        leaf_key = path.rsplit(".", 1)[-1]
+        # Skip genuine fixed-width lowercase hex IDs (trace_id, span_id, request_id, SHA-256)
+        # that can randomly contain 10-16 digit runs matching mobile/Aadhaar/Luhn patterns.
+        if leaf_key in _HEX_ID_KEYS and _LOWER_HEX_ID_RE.match(text):
+            continue
         findings = scan_text(text, packs=list(packs))
         if findings:
             types = sorted({f.type.value for f in findings})
@@ -53,6 +70,11 @@ def assert_no_pii_in_mapping(data: Any, *, packs: Sequence[str] = ("US", "IN")) 
 def test_pii_free_helper_detects_real_pii():
     with pytest.raises(AssertionError, match="PII leaked"):
         assert_no_pii_in_mapping({"payload": {"raw": "ssn 123-45-6789 pan ABCDE1234F"}})
+    # Hex-ID exemption must not hide non-hex PII even under an ID key.
+    with pytest.raises(AssertionError, match="PII leaked"):
+        assert_no_pii_in_mapping({"attributes": {"sovereign.request_id": "123-45-6789"}})
+    # Genuine lowercase hex IDs with accidental Luhn digit runs do not flake.
+    assert_no_pii_in_mapping({"attributes": {"sovereign.request_id": "ad69b14ab3124057971066a7bb8a013e"}})
 
 
 def test_audit_entries_contain_zero_pii_across_full_api_flow(tmp_path: Path, monkeypatch):
