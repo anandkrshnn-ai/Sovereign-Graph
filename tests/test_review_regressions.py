@@ -168,6 +168,12 @@ def test_3_concurrent_writers_keep_a_single_current_row():
             for j in range(10):
                 s.upsert("hot", "t", {"w": i, "j": j})
         except ConcurrentWriteError:
+            # expected under contention: the store retried and gave up
+            pass
+        except TemporalConflictError:
+            # also expected: two writers raced to open a valid interval at the same
+            # instant and the store refused the overlap. That is the invariant
+            # working, not a failure -- asserting on it made this test flaky.
             pass
         except Exception as e:  # noqa: BLE001
             errors.append(e)

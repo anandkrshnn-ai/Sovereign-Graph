@@ -122,19 +122,52 @@ projection of git and nothing else. That pair is the whole authority model.
   container password. Flip the service image to `ghcr.io/oxigraph/oxigraph` and
   the URL to `/store` to verify the other one; the client is the same either
   way. Only Fuseki is in CI today.
+- **SPARQL assertions** (same file, same `store` marker): `TripleStore.query(sparql)` —
+  implemented by `GraphStoreClient` (SPARQL 1.1 Protocol, POST,
+  `application/sparql-results+json`, SELECT only, same basic auth) and `RdfLibStore`
+  — queries the *published named graph*. Rows are `{variable: value}`; unbound
+  variables are omitted. The endpoint is `GraphStoreClient.query_url`:
+  `SOVEREIGN_STORE_QUERY_URL` / `query_url=` if given, else derived from
+  `SOVEREIGN_STORE_URL` (`…/ds/data` → `…/ds/query`, Oxigraph `…/store` →
+  `…/query`). CI sets it to `http://localhost:3030/ds/query`; the in-process store
+  answers at `/query` through `rdflib.Dataset.query`, so the identical assertions run
+  on a laptop and against Fuseki. They prove, by query rather than by fingerprint:
+  - status, trust tier, `generatedAt` and `staleAfter` of **all 9 concepts** match the
+    loaded bundle (dates compared as instants, since stores may rewrite `+00:00` to `Z`);
+  - trust tiers group to `human-reviewed: 8, unverified: 1`; the only `deprecated`
+    concept is `metrics/gross-margin-legacy`; a typed `xsd:dateTime` `FILTER` is
+    evaluated by the store;
+  - tags, `verifiedBy`, the blank-node `negativeDefinition` (term + why + instead),
+    `relatesTo` links, and the bundle node's fingerprint and concept count;
+  - **tenant isolation**: two tenants publish the same bundle name to
+    `urn:sg:<tenant>:acme_retail`; the same concept IRI has status `stable` in A and
+    `draft` in B, a concept only B published is absent from A's graph, enumerating
+    graphs by bundle node yields exactly those two with their own concept counts, and
+    deleting B leaves A intact;
+  - **no stale triples** after a re-sync: a removed concept disappears, a changed
+    status replaces (not accompanies) the old value, and the graph's triple count
+    equals the new bundle's compiled triple count;
+  - `RdfLibStore.query()` and `GraphStoreClient.query()` return identical rows for the
+    same query (including an `OPTIONAL` whose variable is unbound → key omitted).
+
+  Every assertion names its graph with `GRAPH <iri>`. An unscoped `GRAPH ?g { … }` query
+  counts every bundle ever published to the store, so on a shared live Fuseki it
+  returns a multiple of the concept count; the tests also delete the graphs they publish.
 - `sync --store fuseki --url …` reads the same `SOVEREIGN_STORE_USER` /
   `SOVEREIGN_STORE_PASSWORD` env vars (or `--user` / `--password`). The
   password is not printed.
 
 **Left.**
 - Choose the authority (see Decision). The plumbing is vendor-neutral until you do.
-- A SPARQL assertion in CI that the published graph holds the expected concept
-  count and trust tiers — the current tests assert fingerprints, not query results.
+- Run the SPARQL assertions against Oxigraph in CI (they are written store-agnostic;
+  only Fuseki is wired up). The Fuseki job is the first live run of these queries —
+  see `docs/limitations.md` for exactly what is unproven.
 - Fix UPI precision: the detector has no PSP allowlist, so `team@internal` is a
   VPA and precision sits at 0.781. A handle set plus "no dotted domain" lifts it.
 
 **Acceptance.** Two CI runs publish once and no-op the second time (the
-fingerprint gate). A SPARQL query returns the trust tier of every concept. A
+fingerprint gate). A SPARQL query returns the trust tier of every concept (asserted by
+`test_every_concept_exposes_its_governance_fields` and `test_trust_tiers_and_lifecycle_are_countable`). A
 broken bundle fails `validate` with a readable SHACL message and never reaches
 the store.
 

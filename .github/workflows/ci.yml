@@ -74,7 +74,8 @@ jobs:
 
   # Proves the publish path against a real triple store over HTTP, not a mock.
   # Flip the service to oxigraph (ghcr.io/oxigraph/oxigraph) and the env URL to
-  # http://localhost:7878/store to verify that one instead; the client is the same.
+  # http://localhost:7878/store (SOVEREIGN_STORE_QUERY_URL then derives to http://localhost:7878/query) to verify
+  # that one instead; the clients are the same.
   store-integration:
     runs-on: ubuntu-latest
     services:
@@ -94,6 +95,9 @@ jobs:
           --health-retries 30
     env:
       SOVEREIGN_STORE_URL: http://localhost:3030/ds/data
+      # SPARQL 1.1 Query endpoint of the same dataset. Set explicitly so the job fails loudly if the
+      # derivation (/ds/data -> /ds/query) ever drifts; /ds/sparql is an alias of /ds/query in Fuseki.
+      SOVEREIGN_STORE_QUERY_URL: http://localhost:3030/ds/query
       SOVEREIGN_REQUIRE_STORE: "1"
       SOVEREIGN_STORE_USER: admin
       SOVEREIGN_STORE_PASSWORD: ci-password  # must match the service ADMIN_PASSWORD
@@ -107,7 +111,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Publish tests against a live store
+      - name: Publish and SPARQL-query tests against a live store
         run: pytest -q -m store -rs
 
   dependency-audit:

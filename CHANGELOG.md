@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `TripleStore.query(sparql)` — SPARQL SELECT against the store, implemented by `RdfLibStore` (in-process) and `GraphStoreClient` (HTTP). The client posts to a query endpoint derived from the Graph Store URL (Fuseki `/ds/data` → `/ds/query`, Oxigraph `/store` → `/query`), overridable with `SOVEREIGN_STORE_QUERY_URL` or `query_url=`. Rows are `{variable: value}`; unbound variables are omitted; non-SELECT queries are refused.
+- CI asserts the *query result*, not just the fingerprint: against live Fuseki, the published named graph must answer SPARQL for every concept's status, trust tier and freshness dates, a concept's tags/`verifiedBy`/negative definition/links, the bundle fingerprint and concept count, per-tenant graph isolation, and absence of stale triples after a re-sync.
+
+### Fixed
+- `test_3_concurrent_writers_keep_a_single_current_row` tolerates `TemporalConflictError` as well as `ConcurrentWriteError`: two writers racing to open a valid interval at the same instant is the temporal invariant working. The assertion that matters (exactly one current row) is unchanged.
+
 ### Fixed
 - Caller-supplied `X-Resource-Tags` could **grant** access: a role-less caller adding `public` turned a 404 into a 200 ALLOW. Caller tags are now applied only when they make the decision more restrictive than the server-derived evaluation.
 - `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.

@@ -122,6 +122,9 @@ PREFIX sg: <urn:sg:vocab:>
 SELECT ?id ?trust WHERE { ?c sg:conceptId ?id ; sg:trustTier ?trust }
 ```
 
+`GraphStoreClient.query()` / `RdfLibStore.query()` run such queries against a store's SPARQL 1.1 endpoint, and `make store-check` asserts the
+governance fields, tenant graph isolation and re-sync behaviour that way — in-process by default, against live Fuseki in CI.
+
 An ontology change is a breaking change for everything downstream, and a Git diff does not show that. Every ontology PR
 should carry an impact report:
 

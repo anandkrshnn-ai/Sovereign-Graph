@@ -19,7 +19,7 @@ from .enforce import Decision, Intent, OKFGuard, TrustTier, Verdict
 from .impact import ChangeKind, ConceptChange, ImpactReport, Severity, diff_bundles
 from .loader import Bundle, Concept, load_bundle
 from .shapes import ValidationResult, validate
-from .store import GraphStoreClient, RdfLibStore, SyncResult, sync, ShapeValidationError
+from .store import GraphStoreClient, RdfLibStore, ShapeValidationError, SyncResult, sync
 
 __version__ = "0.1.0"
 __all__ = [

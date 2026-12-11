@@ -11,7 +11,7 @@ help:
 	@echo "make validate check the bundle against the OKF SHACL shapes"
 	@echo "make sync    publish the bundle to a local store (idempotent)"
 	@echo "make pr-check  ontology PR gate: validate + impact every bundle vs $(BASE)"
-	@echo "make store-check  publish tests against a Graph Store (in-process, or SOVEREIGN_STORE_URL)"
+	@echo "make store-check  publish + SPARQL-assertion tests against a store (in-process, or SOVEREIGN_STORE_URL / SOVEREIGN_STORE_QUERY_URL)"
 
 test:
 	python -m pytest -q

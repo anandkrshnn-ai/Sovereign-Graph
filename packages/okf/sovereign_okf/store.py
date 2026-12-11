@@ -54,6 +54,8 @@ class TripleStore(Protocol):
 
     def delete_graph(self, graph: str) -> None: ...
 
+    def query(self, sparql: str) -> list[dict[str, str]]: ...
+
 
 # --- in-process backend ----------------------------------------------------
 
@@ -102,6 +104,18 @@ class RdfLibStore:
         self.dataset.graph(self._rdflib.URIRef(graph)).remove((None, None, None))
         self._flush()
 
+    def query(self, sparql: str) -> list[dict[str, str]]:
+        """Run a SPARQL SELECT over the whole dataset; rows are ``{variable: lexical value}``.
+
+        Unbound variables (an unmatched ``OPTIONAL``) are omitted from the row, exactly as a
+        SPARQL 1.1 JSON result omits them, so both backends return the same shape.
+        """
+        with _quiet_rdflib_internals():
+            result = self.dataset.query(sparql)
+            if result.type != "SELECT":
+                raise ValueError(f"query() runs SELECT queries; got {result.type}")
+            return [{str(var): str(value) for var, value in row.asdict().items()} for row in result]
+
     def triples(self, graph: str) -> int:
         return len(self.dataset.graph(self._rdflib.URIRef(graph)))
 
@@ -137,10 +151,12 @@ def graph_store_auth(
 class GraphStoreClient:
     """SPARQL 1.1 Graph Store HTTP Protocol client (Fuseki, GraphDB, Stardog, Blazegraph)."""
 
-    def __init__(self, url: str, *, timeout: float = 30.0, auth: Optional[tuple[str, str]] = None):
+    def __init__(self, url: str, *, timeout: float = 30.0, auth: Optional[tuple[str, str]] = None,
+                 query_url: Optional[str] = None):
         import httpx
 
         self.url = url.rstrip("/")
+        self._query_url = query_url
         self._client = httpx.Client(timeout=timeout, auth=auth)
 
     def close(self) -> None:
@@ -172,6 +188,42 @@ class GraphStoreClient:
         response = self._client.delete(self.url, params=self._params(graph))
         if response.status_code not in (200, 202, 204, 404):
             response.raise_for_status()
+
+    @property
+    def query_url(self) -> str:
+        """The SPARQL 1.1 Query endpoint that sits beside the Graph Store endpoint.
+
+        Precedence: the ``query_url=`` argument, then ``SOVEREIGN_STORE_QUERY_URL``, then a
+        sibling of the Graph Store URL:
+
+        * Fuseki ``.../ds/data``  -> ``.../ds/query`` (``/ds/sparql`` is an alias; both exist)
+        * Oxigraph ``.../store``  -> ``.../query``    (the Graph Store is at ``/store``, queries at ``/query``)
+        * anything else           -> ``<url>/query``, which is only a guess: set the override.
+        """
+        explicit = self._query_url or os.environ.get("SOVEREIGN_STORE_QUERY_URL")
+        if explicit:
+            return explicit
+        head, _, tail = self.url.rpartition("/")
+        if tail in ("data", "store") and head:
+            return f"{head}/query"
+        return f"{self.url}/query"
+
+    def query(self, sparql: str) -> list[dict[str, str]]:
+        """Run a SPARQL SELECT *in the store* and return rows as ``{variable: lexical value}``.
+
+        Querying where the graph lives (rather than fetching it and querying locally) is the
+        point: it proves the published graph is answerable. Unbound variables are omitted.
+        """
+        response = self._client.post(
+            self.query_url,
+            data={"query": sparql},
+            headers={"Accept": "application/sparql-results+json"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if "results" not in payload:
+            raise ValueError("query() runs SELECT queries; the store returned a non-SELECT result")
+        return [{name: cell["value"] for name, cell in binding.items()} for binding in payload["results"]["bindings"]]
 
 
 # --- the apply step --------------------------------------------------------

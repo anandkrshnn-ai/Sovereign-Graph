@@ -75,6 +75,16 @@ this page wins. Last reviewed at Stage 2 — Observability, resilience, and depl
   CI job runs the same tests against Fuseki at `/ds/data` with basic auth from `SOVEREIGN_STORE_USER` /
   `SOVEREIGN_STORE_PASSWORD`. Oxigraph is in `docker-compose.yml` (`--profile store-oxigraph`) but is not in CI, and
   GraphDB, Stardog and Blazegraph have not been run. The client always sends Turtle; content negotiation is untested.
+- **SPARQL assertions verify queryability of the published graph, not query performance or reasoning.** `GraphStoreClient.query()`
+  / `RdfLibStore.query()` (SELECT only, POST, JSON results) are used by the `store`-marked tests to assert status, trust tier, freshness dates, tags,
+  `verifiedBy`, negative definitions, links, bundle metadata, per-tenant named-graph isolation, and absence of stale
+  triples after a re-sync. In CI these run against Fuseki (`SOVEREIGN_STORE_QUERY_URL=http://localhost:3030/ds/query`); by
+  default they run against the in-process rdflib store, whose SPARQL engine is not Jena's. Not covered: Oxigraph or any
+  other store's query endpoint (the Oxigraph URL derivation `…/store` → `…/query` is unit-tested, never run live), the
+  Fuseki *default* graph / union-graph behaviour (every query names its graph with `GRAPH <…>`), SPARQL Update, query
+  authorisation (the store's query endpoint is unauthenticated unless the store itself is configured; **OKFGuard is not
+  applied to SPARQL**, so anything that can reach the endpoint can read every tenant's graph), and result paging.
+  Tenant isolation here means graphs are separable by IRI, not that the store enforces it.
 
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
