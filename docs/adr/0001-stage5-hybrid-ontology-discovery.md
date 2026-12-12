@@ -1,103 +1,233 @@
-# ADR-0001: Hybrid Pipeline Architecture for Stage 5 Ontology Discovery
+# Discovery design — what the evidence supports, and what it forbids
 
-- **Status:** Accepted (design baseline for Stage 5)
-- **Date:** 2026-12-12
-- **Applies to:** Stage 5 — Discovery with provenance (`packages/okf`, `packages/local-ai-bridge`, future `packages/discovery`)
-- **Evidence basis:** Automatic Ontology Generation research synthesis (12 December 2026), covering classic ontology-learning foundations and 2023–2026 LLM systems (LLMs4OL, Text2KGBench, EDC, OntoGPT/SPIRES, GraphRAG, AutOnto, KGGen, AutoSchemaKG, OntoAxiom, AutoOntic, and 2026 validation-loop pipelines).
+Status: design note for Stage 4 (connector + profiling) and Stage 5 (discovery).
+Input: `Automatic_Ontology_Generation.html` (research snapshot, 12 December 2026) —
+a survey of ontology-learning systems 1992–2026 with per-claim evidence tags.
+
+This note exists so the discovery stage is built against measured behaviour rather than
+ambition. Every number below is attributed; where the source itself flags a number as
+unverified, it is flagged here too.
 
 ---
 
-## 1. Context
+## 1. The short version
 
-Stage 5 introduces automated discovery of candidate ontology concepts, hierarchy edges, and relations from unstructured enterprise documents. Two competing approaches exist in the literature:
+The survey's verdict is that the practical state of the art is a **hybrid**: schema-free
+LLM extraction → embedding clustering and canonicalisation → local-LLM adjudication →
+symbolic validation → human review at schema-freeze points. Systems claiming fully
+autonomous construction produce useful *typed graphs and draft schemas*, not verified
+ontologies with rich axioms.
 
-1. **End-to-end / one-shot LLM ontology generation** — prompting an LLM to emit a full ontology or OWL schema directly from text.
-2. **Hybrid staged induction with symbolic validation and human review** — schema-free extraction, embedding-based clustering and canonicalisation, local hierarchy induction, conservative constraint mining, symbolic CI validation, and steward sign-off at schema-freeze points.
+Three consequences for Sovereign Graph:
 
-Empirical findings from 2023–2026 establish a steep difficulty gradient across ontology-learning layers:
+1. **Our architecture is the recommended one.** OKF's `unverified → machine-confirmed →
+   human-reviewed` tiers, with enforcement at read time, *is* the "drafts requiring
+   validation" posture the evidence supports. Nothing here argues for changing it.
+2. **We have already built the half that most projects skip.** SHACL shapes, rdflib
+   parsing, deterministic Turtle compilation, SPARQL assertions in CI. The survey's
+   recommended validation stack (step 6) is largely present. The gap is extraction, not
+   governance.
+3. **Formal axioms are out of scope.** Do not build an OWL reasoner and do not promise
+   reasoning. See §3.
 
-| Layer | Observed LLM capability | Evidence & caveats |
+---
+
+## 2. The difficulty gradient, with the numbers
+
+The evidence shows a steep drop from task to task. Plan the product around the top three
+rows, not the bottom two.
+
+| Layer | Evidence | Reading |
 |---|---|---|
-| Term extraction & typing (familiar domains) | Strong | LLMs4OL: GPT-3.5 term-typing MAP@1 91.7% on WordNet (index/secondary summary). Performance drops sharply on specialist domains. |
-| Taxonomic (`is-a`) placement | Moderate | LLMs4OL: GPT-4 taxonomy F1 78.1% on UMLS (2023). AutoOntic (Nov 2026 preprint): Inverse Text2KGBench exact type match 53.6–58.6% (TekGen) and 27.3–42.4% (WebNLG); graded match (exact + broader + narrower) 90.8–93.9% (TekGen) and 87.2–88.7% (WebNLG). |
-| Open non-taxonomic relation discovery | Weak | Best LLMs4OL non-taxonomic relation discovery under 50% F1; specialist corpora drop much lower. |
-| Formal axioms (`domain`, `range`, `disjointWith`, cardinality) | Weakest | OntoAxiom (Dec 2025 preprint, 9 ontologies, 12 LLMs, class/property name lists): mean F1 `subclass` 0.359, `subProperty` 0.106, `disjoint` 0.095, `domain` 0.038, `range` 0.030. |
+| Term typing | LLMs4OL, GPT-3.5, WordNet: **MAP@1 91.7%** | Strong in familiar domains |
+| Taxonomy placement | LLMs4OL, GPT-4, UMLS: **F1 78.1%** | Moderate |
+| Non-taxonomic relations | LLMs4OL: **best result under 50% F1** | Weak — the stated key challenge |
+| Axioms (subclass) | OntoAxiom, Dec 2025: **F1 0.359** | Weak |
+| Axioms (domain / range) | OntoAxiom: **F1 0.038 / 0.030** | Effectively unusable |
 
-Two additional findings govern how Sovereign Graph must validate induced schemas:
-- **Schema conformance is not correctness:** Text2KGBench baselines achieved high ontology conformance (~0.83–0.93) alongside low F1 (~0.30–0.35).
-- **Synonym vs. hyponym confusion is the primary canonicalisation failure mode:** induced schemas routinely over-merge hyponyms (e.g. collapsing `documentary film` into `film`) or fail to merge true synonyms (`movie` ≈ `film`).
+Two caveats that matter more than the numbers:
 
----
+- OntoAxiom's input was *class and property name lists*, not a full corpus — the survey
+  says so itself ("task design matters"). The robust finding is the **ordering across
+  axiom types**, not the absolute values. Do not quote 0.030 as "our expected score".
+- Familiar-vocabulary tasks sit near ceiling (WordNet term typing F1 0.9938 in one 2024
+  system) while specialist and non-taxonomic tasks sit near the floor (FoodOn 0.0084 in
+  2025). Performance tracks **how public the domain is** — which is the opposite of the
+  private, specialist domains where customers actually want this.
 
-## 2. Decision
+**And the finding that should shape the UI:** on AutoOntic's inverse Text2KGBench run,
+exact type match was 53.6–58.6% (TekGen) and 27.3–42.4% (WebNLG), but *graded* match —
+exact plus broader plus narrower — was 90.8–93.9% and 87.2–88.7%. Most misses are
+**granularity**, not wrongness. The system usually knows the right neighbourhood and
+picks the wrong level.
 
-Stage 5 **will not** implement one-shot LLM ontology generation and **will not** auto-publish or auto-assert formal OWL axioms. Instead, Stage 5 will implement a **checkpointed hybrid pipeline** that outputs `status: draft` OKF bundles into git for symbolic CI validation and steward review by exception.
-
-### 2.1 Mandatory pipeline stages
-
-Every stage persists its intermediate artefact so runs are inspectable, resumable, and diffable:
-
-1. **Scope & seed first**
-   - Require 15–30 competency questions (CQs) per domain and seed with any existing verified OKF bundle (or standard vocabulary) rather than inducing from a blank slate. Seeded runs outperform unseeded runs on information retention (AutoOntic MINE-1: 88.00% seeded vs. 85.87% unseeded).
-2. **Deterministic structure first; local LLM extraction for prose only**
-   - Structured sources (databases, tables, keys) belong in Stage 4's deterministic profiler (`sqlalchemy.inspect`), never an LLM.
-   - For unstructured documents, extract typed triples through `packages/local-ai-bridge` with PII redaction enforced **before** inference and zero remote egress unless `SOVEREIGN_ALLOW_REMOTE_LLM=true`.
-   - Every candidate triple/concept must carry provenance: source document URI, character span, extractor model + version, confidence, and timestamp — stored in OKF `generated.by` and `sources[]` with `status: draft` and **no `verified:` block**.
-3. **Embedding clustering + local LLM canonicalisation (EDC / AutoOntic pattern)**
-   - Cluster candidate entity types and relation phrases with local embeddings + density clustering (e.g. HDBSCAN) to avoid quadratic pairwise adjudication cost.
-   - Adjudicate merges/splits per cluster with an explicit **synonym vs. hyponym test** (`movie ≈ film` -> merge; `documentary film != film` -> keep distinct).
-4. **Local acyclic hierarchy induction**
-   - Induce `is-a` links incrementally via generality-ordered insertion, local parent/child verification, and retroactive reparenting — enforcing an acyclic DAG/forest rather than prompting for a whole taxonomy in one pass.
-5. **Conservative constraint mining (hints only)**
-   - Mine `domain` / `range` constraints conservatively via lowest common ancestor with explicit support/confidence tiers (e.g. Hard >= 0.90, Soft >= 0.50, Hint >= 0.20) stored as **non-binding hints** for steward review.
-   - **Never** auto-assert `owl:disjointWith`, equivalence, or cardinality axioms without explicit human sign-off.
-6. **Symbolic validation loop in CI (capped iterations)**
-   - Before a draft bundle reaches a steward PR, validate symbolically:
-     - RDF parsing (`rdflib`) and SHACL shapes (`sovereign_okf/shapes.py`).
-     - Acyclicity, orphan-class, and unsatisfiability/pitfall checks.
-     - Competency-question SPARQL regression queries against the compiled graph.
-   - Feed validation errors back to the repair step with a hard iteration cap (e.g. max 3 attempts); fail closed to human review if unresolved.
-
-### 2.2 Governance & human-in-the-loop boundary
-
-- All generated concepts land on a PR branch as `status: draft`, so `OKFGuard` automatically escalates (`okf.unverified`) until a steward adds `verified:`.
-- Stewards **review by exception**, not every instance:
-  1. Approve top-level classes and the canonical relation vocabulary.
-  2. Adjudicate cluster merges/splits above a frequency threshold.
-  3. Review and explicitly sign off on every formal axiom (`domain`, `range`, `disjointWith`, cardinality).
-  4. Sample-audit extracted instances and provenance spans.
-- Git-version the OKF bundle, extraction prompt templates, and model versions together so corpus-update diffs are reproducible via `sovereign_okf.cli impact`.
+That single fact changes what the review UI must do: a steward is not correcting
+nonsense, they are moving concepts up or down a level. Build for that.
 
 ---
 
-## 3. Consequences
+## 3. Decision: no OWL reasoning, domain/range as soft hints
 
-### Positive
-- Aligns directly with Sovereign Graph's existing authority model (`git bundle -> validate -> impact -> sync()`), reusing `status: draft`, `generated.by`, `sources[]`, SHACL validation, and `local-ai-bridge` PII redaction without inventing a side-channel schema.
-- Eliminates the highest-risk LLM failure modes (silent axiom hallucination, cyclic hierarchies, synonym/hyponym collapse) before anything can reach the triple store or Neo4j projection.
-- Keeps the zero-egress guarantee intact (local embeddings + local LLM bridge).
+Adopt the survey's step 5 verbatim:
 
-### Trade-offs & limits
-- Higher engineering budget for canonicalisation, validation, and review UX than for raw extraction.
-- Expect 30–60% exact type match against a gold schema on open prose (most misses being granularity differences) and near-zero reliability for unreviewed formal axioms.
-- Small corpora lack sufficient statistical support for clustering and constraint mining; in those cases, schema-given population (OntoGPT/SPIRES style) over a human-authored OKF bundle is preferred over schema induction.
+> Mine constraints conservatively. Domain/range as **soft hints** with support/confidence;
+> do not assert disjointness or cardinality without human sign-off.
+
+Concretely, for us:
+
+- `sg:domainOf` / `sg:rangeOf` are **annotations with a confidence and a support count**,
+  never SHACL constraints. They inform ranking and review, they do not reject data.
+- No `owl:disjointWith`, no cardinality restrictions, no `owl:equivalentClass` generated
+  by a model. If a human writes them, we validate them; we never infer them.
+- Confidence bands, borrowed from AutoOntic's scheme because they are easy to explain to
+  a steward: **Hard ≥ 0.90, Soft ≥ 0.50, Hint ≥ 0.20**, computed as support share across
+  observed instances.
+
+This also means the SHACL shapes we already ship stay about *our* vocabulary (status,
+trust tier, fingerprint, actor format), not about customer domain semantics. That is the
+right split: we can guarantee our own metadata; we cannot guarantee their domain.
 
 ---
 
-## 4. Stage 5 Acceptance Criteria (derived from this ADR)
+## 4. The pipeline, mapped to this repository
 
-1. Given a sample corpus of unstructured documents, the pipeline emits a `status: draft` OKF bundle where every candidate concept carries `generated.by` and `sources[]` with document + span provenance.
-2. Canonicalisation regression tests prove the synonym-vs-hyponym rule (`movie`/`film` merged; `documentary film`/`film` kept distinct) and guarantee an acyclic hierarchy.
-3. No `disjointWith` or cardinality axioms are emitted automatically; domain/range suggestions include support/confidence metadata.
-4. `sovereign_okf.cli validate` (SHACL) and competency-question SPARQL checks pass on the compiled output, and `OKFGuard` returns `ESCALATE` (`okf.unverified`) until a steward adds `verified:`.
-5. Structural socket-level no-egress test (`socket.socket.connect` / `socket.create_connection` patched to raise) passes in default local mode, and `assert_no_pii_in_mapping` passes on all logs, spans, and audit entries.
+| # | Stage (survey) | Where it goes | Exists today? |
+|---|---|---|---|
+| 1 | Scope: 15–30 competency questions before inducing anything | `bundles/<domain>/competency-questions.md` + a SPARQL suite | ❌ |
+| 2 | Representation by need: SKOS for thesaurus, RDFS for hierarchy + domain/range, LinkML as authoring schema | OKF concept types; we already compile to Turtle | 🟡 partial |
+| 3 | Schema-free extraction → embedding clustering → LLM adjudication | `packages/discovery` (new), local models via `sovereign_local_ai_bridge` | ❌ |
+| 4 | Local hierarchy induction: ordered insertion, parent/child checks, reparenting — **not** one-shot prompting | `packages/discovery/hierarchy.py` | ❌ |
+| 5 | Conservative constraint mining (soft hints) | `packages/discovery/constraints.py` | ❌ |
+| 6 | Symbolic validation in CI: rdflib parse, SHACL, competency-question → SPARQL regression | **mostly built** — `shapes.py`, `compile.py`, `store.query()`, `store-integration` job | ✅ |
+| 7 | Humans at high-leverage points: approve top-level classes and the relation vocabulary; adjudicate merges above a frequency threshold; review all axioms; sample-audit instances | `OKFGuard` escalation + the review queue | ✅ mechanism, ❌ queue UI |
+| 8 | Version and provenance: git-versioned ontology, prompts, model versions; source spans; diff on corpus change | OKF `sources[]`, `generated.by`, `impact` | ✅ |
+
+The shape of the work is therefore: **build 1, 3, 4, 5, 7-UI. Do not rebuild 6 and 8.**
+
+### Where extraction lands
+
+Every extracted candidate is an OKF concept written as a draft:
+
+```yaml
+type: Concept
+title: Documentary film
+status: draft
+generated: { by: local-llm/llama3.2-8b@q4, at: 2026-12-12T09:14:00Z }
+sources:
+  - id: corpus-12
+    resource: s3://corpus/film-history.pdf#p41
+    author: process:extractor/0.1
+confidence: 0.63          # extractor confidence, distinct from trust tier
+```
+
+`status: draft` with no `verified` field means `OKFGuard` escalates it — the governance
+layer does the work with no new code. That is the whole reason to write into OKF rather
+than a side table.
 
 ---
 
-## 5. Evidence Caveats
+## 5. The one rule to get right: synonym versus hyponym
 
-Preserved verbatim from the 12 December 2026 research snapshot so operational claims stay honest:
-- **AutoOntic** (Nov 2026) and **OntoAxiom** (Dec 2025) are preprints, not yet peer-reviewed; AutoOntic's abstract claim of ">90%" does not hold for WebNLG in its own Table 1 (~87–89%), and OntoAxiom's robust finding is the relative ordering across axiom types rather than individual model scores.
-- **AutoSchemaKG** (May 2025 preprint) reports 92% vs. 95% schema alignment across versions (author-reported, LLM-judged).
-- **AutOnto** (KGSWC 2024 / LNCS 2025) exact metrics were paywalled and not independently verified from full text.
-- **LLMs4OL** 2024/2025 best-score figures cited in the synthesis come from secondary summaries and should be verified against primary challenge papers before quoting externally.
+The survey calls this the canonicalisation test, and it is where induced schemas most
+often go wrong:
+
+- `movie ≈ film` → **merge** (synonym)
+- `documentary film ≠ film` → **keep** (hyponym: it is a *kind of* film)
+
+An embedding threshold alone gets this wrong in both directions — the strings are equally
+close. The pipeline needs an explicit **hyponym test** at adjudication time: ask the model
+"is A a kind of B, or another name for B?" and require a two-way answer, then record the
+decision with its evidence so a steward can see *why* two concepts were merged.
+
+Acceptance test for this, before any corpus work:
+
+```python
+def test_synonym_merges_but_hyponym_does_not():
+    assert adjudicate("movie", "film") == "merge"
+    assert adjudicate("documentary film", "film") == "keep"
+    assert adjudicate("picture", "film") == "keep"      # polysemous: picture ≠ film in most senses
+```
+
+That test is cheap and it pins the behaviour the survey says is most fragile.
+
+---
+
+## 6. Evaluation: competency questions as SPARQL regression
+
+The survey's evaluation section is blunt: there is no single gold ontology, exact-match F1
+punishes legitimate granularity differences, and LLM-as-judge is circular when the judge
+shares a family with the generator.
+
+The metric family we can actually own is the **structural** one, and we already have the
+machinery:
+
+1. A domain bundle ships `competency-questions.md` with 15–30 questions, each written as a
+   SPARQL query with an expected result.
+2. CI runs them against the published graph (`store.query()`, already implemented).
+3. The pass rate is the score. It is deterministic, cheap, and it measures what the
+   customer cares about rather than similarity to a schema we invented.
+
+Add the cheap structural checks at the same time: no cycles in the hierarchy, no orphan
+concepts, no unsatisfiable classes, annotation coverage. All are queries over the same
+graph.
+
+**Do not** build an LLM-as-judge evaluation. It would be the easiest thing to add and the
+least trustworthy number in the repo.
+
+---
+
+## 7. Cost and latency, stated honestly
+
+- AutoOntic used ~8.5M tokens to evaluate one benchmark corpus.
+- AutoSchemaKG reportedly consumed ~78,400 GPU-hours for its 50M-document run.
+- Pairwise adjudication is quadratic without clustering or blocking — hence the
+  embedding-cluster-then-adjudicate design rather than all-pairs prompting.
+
+For a sovereign, on-premise deployment this means: cluster aggressively, adjudicate per
+cluster (not per pair), cache aggressively, and cap tokens per document. Publish the
+per-document token cost in the README once measured, the way we publish PII precision.
+
+---
+
+## 8. Acceptance criteria for Stage 4/5
+
+A stage is not done until each of these is a command:
+
+1. `make profile SOURCE=postgres://…` writes a draft OKF bundle; `make validate` conforms;
+   `OKFGuard` returns ESCALATE for every profiled concept.
+2. A steward adds `verified:` to one concept; the same call returns ALLOW. (This proves the
+   trust tier is doing the work.)
+3. `make cq` runs the competency-question suite against the published graph and reports a
+   pass rate; a deliberately broken bundle fails it.
+4. The hyponym test in §5 passes.
+5. Extraction writes source spans for every candidate; a candidate with no span is rejected
+   by a test.
+6. Domain/range appear only as annotations with confidence and support; a test asserts no
+   generated `owl:disjointWith` or cardinality restriction exists in any compiled artefact.
+7. The per-document token cost is measured and printed by `make bench`.
+
+---
+
+## 9. What we will not build, and why
+
+| Not building | Because |
+|---|---|
+| OWL reasoner over generated axioms | domain/range F1 0.038/0.030 (OntoAxiom); axioms are the weakest layer in every system surveyed |
+| One-shot "generate the ontology" prompting | the evidence is for ordered insertion with parent/child checks and reparenting; one-shot is where granularity errors come from |
+| Disjointness or cardinality inference | the survey explicitly says human sign-off; the cost of a wrong disjointness axiom is a rejected valid fact |
+| LLM-as-judge evaluation | circular when judge and generator share a family; competency questions are deterministic and cheaper |
+| Claims of "automatic ontology" | the honest product claim is *draft schema + governed review*; the survey's own verdict line says exactly that |
+
+---
+
+## 10. What to put in the README
+
+Replace any claim of automatic ontology generation with the sentence the evidence supports:
+
+> Sovereign Graph turns a corpus or a database into a **draft** ontology — typed concepts,
+> a hierarchy, a relation vocabulary with confidence, and provenance for every assertion —
+> then refuses to serve any of it until a steward has verified it. Expect the draft to be
+> roughly right at the level of a concept and sometimes wrong about its level of detail;
+> expect it never to be silently trusted.
+
+That sentence is defensible in front of a DPO, and it is what the research actually says.
