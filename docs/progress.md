@@ -1,13 +1,14 @@
 # Sovereign Graph v1.0 — Progress
 
-Updated: **2026-12-09**
+Updated: **2026-12-12**
 
 ## Current stage
 
 - **Stage 0 — Baseline and guardrails**: ✅ done (merged via PR #1)
 - **Stage 1 — Identity, tenancy, secrets**: ✅ done (merged via PR #2)
-- **Stage 2 — Observability, resilience, and deployment**: ✅ done (branch `stage-2-observability`, branched from merged `main` at `1ef20c6`)
-- **Test suite**: `236 passed, 4 skipped` (3 `@pytest.mark.neo4j` + 1 `@pytest.mark.oidc`); coverage **92.22%** across all 8 `sovereign_*` packages (floor 91.8%); `make lint` clean; `pip-audit` 0 vulnerabilities.
+- **Stage 2 — Observability, resilience, and deployment**: ✅ done (merged via PR #3, head `e0eb7b1`)
+- **Stage 5 Architecture ADR**: ✅ recorded in `docs/adr/0001-stage5-hybrid-ontology-discovery.md`
+- **Test suite**: `240 passed, 4 skipped` (3 `@pytest.mark.neo4j` + 1 `@pytest.mark.oidc`); coverage **92.29%** across all 8 `sovereign_*` packages (floor 91.8%); `make lint` clean; `pip-audit` 0 vulnerabilities.
 
 ## What is done
 

@@ -250,6 +250,8 @@ Scheduled is the product; on-demand is the demo.
 
 ## Stage 5 — Discovery with provenance (3–4 weeks)
 
+> **Architecture Decision Record:** [ADR-0001: Hybrid Pipeline Architecture for Stage 5 Ontology Discovery](adr/0001-stage5-hybrid-ontology-discovery.md) locks in the checkpointed hybrid pipeline (deterministic structure first -> PII-redacted local extraction with span provenance -> embedding clustering + synonym/hyponym adjudication -> local acyclic hierarchy induction -> conservative domain/range hints only -> capped symbolic CI repair loop -> steward review by exception).
+
 **Why.** Unstructured data is where the value is and where the trust problem is.
 Everything here must land in a review queue, never in `main`.
 
