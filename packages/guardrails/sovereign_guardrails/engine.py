@@ -27,7 +27,8 @@ class GuardrailEngine:
         self.freshness_config = freshness or FreshnessConfig()
 
     def evaluate(self, request: AccessRequest, content: Optional[str] = None,
-                 last_updated: Optional[datetime] = None, now: Optional[datetime] = None) -> GuardrailResult:
+                 last_updated: Optional[datetime] = None, now: Optional[datetime] = None, *,
+                 actor: Optional[str] = None, audit_tenant: Optional[str] = None) -> GuardrailResult:
         findings: list[PIIFinding] = scan_text(content, packs=self.policy.pii_packs) if content else []
         fresh: Optional[FreshnessResult] = None
         if last_updated is not None:
@@ -42,13 +43,14 @@ class GuardrailEngine:
         if self.audit is not None:
             # Never log raw content or raw PII values: only types, counts and masked previews.
             entry = self.audit.append(
-                "policy.evaluate", request.subject,
+                "policy.evaluate", actor or request.subject,
                 {
-                    "action": request.action, "resource": request.resource, "roles": request.roles,
+                    "asserted_subject": request.subject, "action": request.action, "resource": request.resource, "roles": request.roles,
                     "resource_tags": request.resource_tags, "decision": decision.decision.value,
                     "deciding_rule": decision.deciding_rule, "pii_types": [t.value for t in ctx.pii_types],
                     "freshness": fresh.to_dict() if fresh else None,
                 },
+                tenant=audit_tenant,
             )
         return GuardrailResult(decision=decision, pii=[f.to_dict() for f in findings],
                                freshness=fresh.to_dict() if fresh else None,

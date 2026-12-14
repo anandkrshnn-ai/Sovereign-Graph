@@ -210,7 +210,7 @@ def test_cross_tenant_isolation_returns_404_never_403(tmp_path: Path, idp_keys):
         # Audit entries record tenant and chain remains valid.
         entries = c.get("/audit/entries", headers=acme_admin).json()["entries"]
         tenants_seen = {e.get("tenant") for e in entries}
-        assert {"acme", "globex"}.issubset(tenants_seen)
+        assert tenants_seen == {"acme"}  # no cross-tenant audit reads
         assert c.get("/audit/verify", headers=acme_admin).json()["valid"] is True
 
 

@@ -28,7 +28,7 @@ def put(client, headers=ADMIN, **kw):
 
 
 def audit_events(client):
-    return [e["event_type"] for e in client.get("/audit/entries?limit=1000").json()["entries"]]
+    return [e["event_type"] for e in client.get("/audit/entries?limit=1000", headers=ADMIN).json()["entries"]]
 
 
 def test_write_then_read_current_with_redaction_for_non_privileged(client):
@@ -38,21 +38,25 @@ def test_write_then_read_current_with_redaction_for_non_privileged(client):
     assert body["changed"] and body["version_id"] and set(body["pii_types"]) == {"aadhaar", "email"}
     assert AADHAAR not in r.text
 
-    a = client.get("/entities/cust:1", headers=ANALYST)
+    assert client.get("/entities/cust:1", headers=ANALYST).status_code == 404  # government ID
+    assert put(client, entity_id="cust:3",
+               attributes={"name": "Ravi", "email": "ravi@example.com"}).status_code == 201
+    a = client.get("/entities/cust:3", headers=ANALYST)
     assert a.status_code == 200, a.text
     ent = a.json()["entity"]
     assert AADHAAR not in a.text and "ravi@example.com" not in a.text
-    assert ent["attributes"]["note"] == "aadhaar [REDACTED:AADHAAR]" and a.json()["redactions"] == 2
+    assert ent["attributes"]["email"] == "[REDACTED:EMAIL]" and a.json()["redactions"] == 1
     assert ent["attributes"]["name"] == "Ravi"
 
     adm = client.get("/entities/cust:1", headers=ADMIN)  # privileged role sees raw values
     assert adm.json()["entity"]["attributes"]["note"] == f"aadhaar {AADHAAR}" and adm.json()["redactions"] == 0
 
     v = client.get("/audit/verify").json()
-    assert v["valid"] and v["entries"] == 3
+    assert v["valid"] and v["entries"] == 5
     events = audit_events(client)
-    assert events == ["entity.write", "entity.read.current", "entity.read.current"]
-    log_text = str(client.get("/audit/entries").json())
+    assert events == ["entity.write", "entity.read.current", "entity.write",
+                      "entity.read.current", "entity.read.current"]
+    log_text = str(client.get("/audit/entries", headers=ADMIN).json())
     assert AADHAAR not in log_text  # audit records types/counts, never raw values
 
 
@@ -60,7 +64,7 @@ def test_write_requires_privileged_role_and_is_audited(client):
     r = put(client, headers=ANALYST)
     assert r.status_code == 403 and r.json()["detail"]["decision"] == "REJECT"
     assert client.get("/entities/cust:1", headers=ADMIN).status_code == 404
-    entries = client.get("/audit/entries").json()["entries"]
+    entries = client.get("/audit/entries", headers=ADMIN).json()["entries"]
     assert entries[0]["event_type"] == "entity.write" and entries[0]["payload"]["applied"] is False
 
 
@@ -102,7 +106,7 @@ def test_backdated_write_and_overlap_conflict_are_4xx_not_500(client):
     assert late.status_code == 201 and late.json()["changed"]
     conflict = put(client, attributes={"v": 3}, valid_from="2026-01-07T00:00:00Z")
     assert conflict.status_code == 409 and conflict.json()["error"] == "temporal_conflict"
-    entries = client.get("/audit/entries").json()["entries"]
+    entries = client.get("/audit/entries", headers=ADMIN).json()["entries"]
     assert entries[-1]["payload"]["applied"] is False
 
 
@@ -119,7 +123,7 @@ def test_sensitive_tags_escalate_and_unknown_roles_get_404(client):
     put(client, entity_id="pub:1", attributes={"x": 1}, tags=["public"])
     assert client.get("/entities/pub:1", headers=GUEST).status_code == 200
     assert client.get("/entities/pub:1", headers={**ANALYST, "X-Resource-Tags": "hr.sensitive"}).status_code == 403
-    decisions = [e["payload"].get("decision") for e in client.get("/audit/entries?limit=1000").json()["entries"]
+    decisions = [e["payload"].get("decision") for e in client.get("/audit/entries?limit=1000", headers=ADMIN).json()["entries"]
                  if e["event_type"].startswith("entity.read")]
     assert "REJECT" in decisions and "ESCALATE" in decisions
 
@@ -127,7 +131,7 @@ def test_sensitive_tags_escalate_and_unknown_roles_get_404(client):
 def test_numeric_identifiers_are_redacted(client):
     put(client, entity_id="cust:2", attributes={"aadhaar": int(AADHAAR)})
     r = client.get("/entities/cust:2", headers=ANALYST)
-    assert r.json()["entity"]["attributes"]["aadhaar"] == "[REDACTED:AADHAAR]"
+    assert r.status_code == 404
 
 
 def test_validation_errors(client):

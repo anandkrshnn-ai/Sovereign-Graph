@@ -172,13 +172,15 @@ class AuditLog:
             finally:
                 self._unlock_file(fh)
 
-    def read(self, limit: Optional[int] = None) -> list[dict]:
+    def read(self, limit: Optional[int] = None, *, tenant: Optional[str] = None) -> list[dict]:
         """Return entries (most recent ``limit`` if given), oldest first."""
         out: Union[list, deque] = deque(maxlen=limit) if limit else []
         with self.path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 if line.strip():
-                    out.append(json.loads(line))
+                    entry = json.loads(line)
+                    if tenant is None or entry.get("tenant") == tenant:
+                        out.append(entry)
         return list(out)
 
     def verify_chain(self) -> VerifyResult:

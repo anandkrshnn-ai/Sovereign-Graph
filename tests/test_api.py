@@ -8,7 +8,9 @@ from sovereign_api import create_app
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SOVEREIGN_ENV", "dev")
     monkeypatch.delenv("SOVEREIGN_API_KEY", raising=False)
+    monkeypatch.setenv("SOVEREIGN_ALLOW_DEV_HEADERS", "1")
     with TestClient(create_app(audit_path=str(tmp_path / "audit.jsonl"), db_path=":memory:")) as client:
+        client.headers.update({"X-Subject": "alice", "X-Roles": "admin"})
         yield client
 
 
@@ -64,7 +66,7 @@ def test_audit_tamper_detected_via_api(client, tmp_path):
     client.post("/audit/log", json={"event_type": "a"})
     client.post("/audit/log", json={"event_type": "b"})
     p = tmp_path / "audit.jsonl"
-    p.write_text(p.read_text().replace('"event_type":"a"', '"event_type":"z"'))
+    p.write_text(p.read_text().replace('"event_type":"external.a"', '"event_type":"external.z"'))
     v = client.get("/audit/verify").json()
     assert v["valid"] is False and v["first_invalid_seq"] == 0
 

@@ -45,9 +45,11 @@ from sovereign_duckdb_memory import (
     content_hash,
 )
 from sovereign_guardrails import (
+    HIGH_RISK_TYPES,
     AccessRequest,
     AuditLog,
     Decision,
+    EvaluationContext,
     FreshnessConfig,
     GuardrailEngine,
     PIIType,
@@ -160,7 +162,12 @@ def _redact_value(value: Any, packs: list[str]) -> tuple[Any, int, set[str]]:
     if isinstance(value, dict):
         out, n, types = {}, 0, set()
         for k, v in value.items():
-            out[k], c, t = _redact_value(v, packs)
+            key, found = redact_text(str(k), packs=packs)
+            n, types = n + len(found), types | {f.type.value for f in found}
+            base, i = key, 2
+            while key in out:  # two masked keys must not overwrite each other
+                key, i = f"{base}#{i}", i + 1
+            out[key], c, t = _redact_value(v, packs)
             n, types = n + c, types | t
         return out, n, types
     if isinstance(value, list):
@@ -186,7 +193,7 @@ def _pii_types(attributes: dict, packs: list[str]) -> list[str]:
 _DECISION_SEVERITY = {Decision.ALLOW: 0, Decision.ESCALATE: 1, Decision.REJECT: 2}
 
 
-def _evaluate_with_caller_tags(policy, base: dict, server_tags: list[str], caller_tags: list[str]):
+def _evaluate_with_caller_tags(policy, base: dict, server_tags: list[str], caller_tags: list[str], ctx=None):
     """Evaluate policy, letting caller-asserted tags restrict but never grant.
 
     ``X-Resource-Tags`` is caller-supplied, so it must not be able to widen access:
@@ -197,11 +204,12 @@ def _evaluate_with_caller_tags(policy, base: dict, server_tags: list[str], calle
     """
     from sovereign_guardrails import AccessRequest
 
-    trusted = policy.evaluate(AccessRequest(**base, resource_tags=sorted(set(server_tags))))
+    trusted = policy.evaluate(AccessRequest(**base, resource_tags=sorted(set(server_tags))), ctx)
     if not caller_tags:
         return trusted
     asserted = policy.evaluate(
-        AccessRequest(**base, resource_tags=sorted(set(server_tags) | set(caller_tags)))
+        AccessRequest(**base, resource_tags=sorted(set(server_tags) | set(caller_tags))),
+        ctx,
     )
     if _DECISION_SEVERITY[asserted.decision] >= _DECISION_SEVERITY[trusted.decision]:
         return asserted
@@ -410,6 +418,10 @@ def create_app(
         payload, content_type = metrics.render()
         return Response(content=payload, media_type=content_type)
 
+    def _require_privileged(caller: Principal) -> None:
+        if not privileged & set(caller.roles):
+            raise HTTPException(status_code=403, detail="forbidden")
+
     # ---- guardrails -------------------------------------------------------------------------
     def _packs(req_packs: Optional[list[str]]) -> list[str]:
         packs = req_packs if req_packs is not None else policy.pii_packs
@@ -447,7 +459,8 @@ def create_app(
             resource=req.resource,
             resource_tags=req.resource_tags,
         )
-        res = engine.evaluate(access, content=req.content, last_updated=req.last_updated)
+        res = engine.evaluate(access, content=req.content, last_updated=req.last_updated,
+                              actor=caller.subject, audit_tenant=caller.tenant)
         metrics.policy_decisions_total.labels(decision=res.decision.decision.value, action=req.action).inc()
         metrics.audit_appends_total.labels(event_type="policy.evaluate").inc()
         return res.model_dump(mode="json")
@@ -462,11 +475,16 @@ def create_app(
 
     @app.post("/audit/log", dependencies=secured)
     def audit_log(req: AuditLogRequest, caller: Principal = Depends(require_caller)) -> dict:
-        return audit.append(req.event_type, req.actor, req.payload, tenant=caller.tenant)
+        _require_privileged(caller)
+        # Actor comes from the verified identity; the prefix stops imitation of system events.
+        return audit.append(f"external.{req.event_type}", caller.subject, req.payload, tenant=caller.tenant)
 
     @app.get("/audit/entries", dependencies=secured)
-    def audit_entries(limit: int = Query(50, ge=1, le=1000)) -> dict:
-        entries = audit.read(limit)
+    def audit_entries(
+        limit: int = Query(50, ge=1, le=1000), caller: Principal = Depends(require_caller)
+    ) -> dict:
+        _require_privileged(caller)
+        entries = audit.read(limit, tenant=caller.tenant)
         return {"count": len(entries), "entries": entries}
 
     @app.get("/audit/verify", dependencies=secured)
@@ -520,8 +538,16 @@ def create_app(
         kind: str,
         extra: Optional[dict] = None,
     ) -> dict:
-        """Outbound gate: policy(read) on role + tenant + entity tags, then PII redaction."""
-        tags = sorted({t for v in versions for t in v["tags"]})
+        """Outbound gate: policy(read) on role, tenant, tags and high-risk PII, then redaction."""
+        # Current restrictions also apply to historical versions.
+        current = _repo(caller).current(entity_id)
+        tags = sorted({t for v in [*versions, *([current] if current else [])] for t in v["tags"]})
+        is_privileged = bool(privileged & set(caller.roles))
+        ctx = None
+        if not is_privileged:
+            found = {t for v in versions for t in _pii_types(v["attributes"], policy.pii_packs)}
+            # Only high-risk types reach policy; lower-risk PII is masked below.
+            ctx = EvaluationContext(pii_types=sorted(found & {t.value for t in HIGH_RISK_TYPES}))
         decision = _evaluate_with_caller_tags(
             policy,
             {
@@ -533,9 +559,9 @@ def create_app(
             },
             tags,
             caller.extra_tags,
+            ctx,
         )
         metrics.policy_decisions_total.labels(decision=decision.decision.value, action="read").inc()
-        is_privileged = bool(privileged & set(caller.roles))
         out_versions, redactions, pii = [], 0, set()
         if decision.decision == Decision.ALLOW:
             for v in versions:

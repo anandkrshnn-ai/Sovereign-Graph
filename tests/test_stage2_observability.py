@@ -112,7 +112,7 @@ def test_spans_and_access_logs_contain_zero_pii(tmp_path: Path, caplog):
                 "tags": ["customer.profile"],
             },
         ).status_code == 201
-        assert c.get("/entities/cust:pii-obs-1", headers=ANALYST).status_code == 200
+        assert c.get("/entities/cust:pii-obs-1", headers=ANALYST).status_code == 404
         assert c.post(
             "/guardrails/policy/evaluate",
             headers=ANALYST,

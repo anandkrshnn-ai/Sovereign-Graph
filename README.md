@@ -209,7 +209,7 @@ Full steps: [docs/replit-bootstrap.md](docs/replit-bootstrap.md).
 | POST | `/guardrails/pii/scan` · `/guardrails/pii/redact` | detect / redact PII (choose packs per request) |
 | POST | `/guardrails/policy/evaluate` · GET `/guardrails/policy/rules` | ALLOW / ESCALATE / REJECT |
 | POST | `/guardrails/freshness/check` | max-age + exponential-decay check |
-| POST | `/audit/log` · GET `/audit/entries` · GET `/audit/verify` | append, read and verify the audit chain |
+| POST | `/audit/log` · GET `/audit/entries` · GET `/audit/verify` | append (admin/compliance; stored as `external.*` under the caller), read (admin/compliance, own tenant) and verify the audit chain |
 
 Caller identity is read from `X-Subject` and `X-Roles` headers (asserted, not authenticated — see
 [limitations](docs/limitations.md)). Set `SOVEREIGN_API_KEY` and send `X-API-Key` on everything except `/health`.

@@ -105,12 +105,12 @@ def test_audit_entries_contain_zero_pii_across_full_api_flow(tmp_path: Path, mon
 
         # Privileged read, analyst redacted read, as-of, history, correction, rejected write
         assert c.get("/entities/cust:pii-1", headers=admin).status_code == 200
-        assert c.get("/entities/cust:pii-1", headers=analyst).status_code == 200
+        assert c.get("/entities/cust:pii-1", headers=analyst).status_code == 404
         assert c.get(
             "/entities/cust:pii-1/as-of",
             params={"valid_at": "2026-06-01T00:00:00Z"},
             headers=analyst,
-        ).status_code == 200
+        ).status_code == 404
         assert c.get("/entities/cust:pii-1/history", headers=admin).status_code == 200
         assert c.post(
             "/entities/cust:pii-1/correct",
