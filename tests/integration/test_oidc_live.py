@@ -67,6 +67,7 @@ def test_keycloak_oidc_end_to_end_and_cross_tenant_404(tmp_path: Path):
         SOVEREIGN_OIDC_ISSUER=issuer,
         SOVEREIGN_OIDC_AUDIENCE=os.getenv("SOVEREIGN_OIDC_AUDIENCE", "sovereign-api"),
         SOVEREIGN_AUDIT_LOG=str(tmp_path / "audit.jsonl"),
+        SOVEREIGN_AUDIT_KEY="k" * 32,
     )
     app = create_app(settings=cfg, db_path=":memory:", repo_root=tmp_path / "repo")
 

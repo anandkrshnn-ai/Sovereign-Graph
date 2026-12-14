@@ -261,7 +261,8 @@ def create_app(
     if db_file != ":memory:":
         Path(db_file).parent.mkdir(parents=True, exist_ok=True)
 
-    audit = AuditLog(audit_file)
+    # Raises AuditConfigError (refusing to start) if a key is set over unsigned history.
+    audit = AuditLog(audit_file, key=cfg.audit_key.get_secret_value() if cfg.audit_key else None)
     policy = PolicyEngine.from_file(policy_file) if policy_file else PolicyEngine()
     if cfg.pii_packs_list:
         policy.pii_packs = cfg.pii_packs_list

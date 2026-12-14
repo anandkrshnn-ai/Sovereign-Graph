@@ -215,6 +215,30 @@ Caller identity is read from `X-Subject` and `X-Roles` headers (asserted, not au
 [limitations](docs/limitations.md)). Set `SOVEREIGN_API_KEY` and send `X-API-Key` on everything except `/health`.
 A rejected read returns the same `404` as a missing entity, so callers can't probe for existence.
 
+### Signed audit log
+
+Set `SOVEREIGN_AUDIT_KEY` to at least 32 random bytes (for example `openssl rand -hex 32`) and every audit
+entry gets an HMAC-SHA256 signature over its hash. Without the key, anyone who can write the log file can
+edit an entry and rebuild the hash chain; with it, `/audit/verify` reports the forgery. The key is
+**required in production**. Keep it in a secret store or the process environment, never in the repo or on
+the log volume. `/audit/verify` returns `"signed": true` only when signatures were checked.
+
+With a key set, startup verifies the whole log and refuses to start if verification fails. It never
+modifies the file. That gives you two rules:
+
+- **An existing unsigned log is not signed after the fact.** Signing old entries now would vouch for
+  content nobody can attest to. Before enabling the key, stop the service, verify the old log
+  (`GET /audit/verify` while still running without a key), archive it read-only together with its head
+  hash, then start with an empty log:
+
+  ```bash
+  mv /var/lib/sovereign/audit.jsonl /archive/audit-$(date +%Y%m%d)-unsigned.jsonl
+  ```
+
+- **Changing the key needs a new log.** Entries signed with the old key fail verification under the new
+  one, so the service will not start. Archive the current log, and keep the old key wherever you keep
+  archived secrets so you can still verify that log, then start the new key with an empty log.
+
 ## Repository layout
 ```
 main.py                     thin entry point (uvicorn main:app)

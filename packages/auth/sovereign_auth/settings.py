@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .verifier import (
@@ -70,6 +70,8 @@ class Settings(BaseSettings):
         env_file=None,  # dotenv is loaded explicitly by the entrypoint if desired
         extra="ignore",
         populate_by_name=True,
+        # Keep secrets (e.g. a too-short SOVEREIGN_AUDIT_KEY) out of startup error messages.
+        hide_input_in_errors=True,
     )
 
     # Fail safe: an unset SOVEREIGN_ENV must not leave a public deployment in the
@@ -121,6 +123,8 @@ class Settings(BaseSettings):
     # Storage & guardrails
     data_dir: str = Field(default="data", validation_alias="SOVEREIGN_DATA_DIR")
     audit_log: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_AUDIT_LOG")
+    # HMAC key for audit entries. Keep it outside the repo and the log volume. Required in production.
+    audit_key: Optional[SecretStr] = Field(default=None, validation_alias="SOVEREIGN_AUDIT_KEY")
     duckdb_path: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_DUCKDB_PATH")
     policy_file: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_POLICY_FILE")
     pii_packs: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_PII_PACKS")
@@ -148,6 +152,15 @@ class Settings(BaseSettings):
     def _normalize_env(cls, v: object) -> object:
         if isinstance(v, str):
             return v.strip().lower()
+        return v
+
+    @field_validator("audit_key")
+    @classmethod
+    def _validate_audit_key(cls, v: Optional[SecretStr]) -> Optional[SecretStr]:
+        # An empty value is rejected rather than treated as unset, so a blank variable cannot
+        # silently turn signing off.
+        if v is not None and len(v.get_secret_value().encode("utf-8")) < 32:
+            raise ValueError("SOVEREIGN_AUDIT_KEY must be at least 32 bytes")
         return v
 
     @field_validator("default_tenant")
@@ -223,6 +236,9 @@ class Settings(BaseSettings):
                 "aud claim verification is disabled (set SOVEREIGN_OIDC_AUDIENCE for strict audience checks)."
             )
 
+        if not self.is_production and self.audit_key is None:
+            logger.warning("SOVEREIGN_AUDIT_KEY is unset; audit entries will not be signed.")
+
         if self.is_production:
             if self.api_key and self.api_key.strip() == "change-me":
                 errors.append("SOVEREIGN_API_KEY must not be the placeholder 'change-me' in production")
@@ -232,6 +248,8 @@ class Settings(BaseSettings):
                 )
             if self.allow_dev_headers:
                 errors.append("SOVEREIGN_ALLOW_DEV_HEADERS must be false in production")
+            if self.audit_key is None:
+                errors.append("SOVEREIGN_AUDIT_KEY is required in production (audit entries must be signed)")
 
             resolved_audit = Path(self.resolved_audit_log(audit_path))
             root = repo_root if repo_root is not None else _detect_repo_root()

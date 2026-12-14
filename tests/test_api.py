@@ -53,7 +53,8 @@ def test_freshness_check(client):
 
 def test_audit_log_and_verify(client):
     assert client.get("/audit/verify").json() == {
-        "valid": True, "entries": 0, "head_hash": "0" * 64, "first_invalid_seq": None, "error": None}
+        "valid": True, "entries": 0, "head_hash": "0" * 64, "first_invalid_seq": None, "error": None,
+        "signed": False}
     e = client.post("/audit/log", json={"event_type": "note", "payload": {"x": 1}}).json()
     assert e["seq"] == 0
     client.post("/guardrails/policy/evaluate", json={"roles": ["admin"]})

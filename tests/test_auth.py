@@ -260,10 +260,12 @@ def test_production_startup_refusal_matrix(tmp_path: Path):
     assert "SOVEREIGN_ALLOW_DEV_HEADERS" in msg
     assert "SOVEREIGN_AUDIT_LOG" in msg
     assert "LOCAL_AI_BASE_URL" in msg
+    assert "SOVEREIGN_AUDIT_KEY" in msg
 
     # Valid production config passes
     good = Settings(
         SOVEREIGN_ENV="production",
+        SOVEREIGN_AUDIT_KEY="k" * 32,
         SOVEREIGN_OIDC_ISSUER=ISSUER,
         SOVEREIGN_OIDC_AUDIENCE=AUDIENCE,
         SOVEREIGN_ALLOW_DEV_HEADERS=False,

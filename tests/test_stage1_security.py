@@ -124,6 +124,7 @@ def test_oidc_auth_401_contract_and_header_spoof_ignored(tmp_path: Path, idp_key
         SOVEREIGN_OIDC_ISSUER=ISSUER,
         SOVEREIGN_OIDC_AUDIENCE=AUDIENCE,
         SOVEREIGN_AUDIT_LOG=str(tmp_path / "audit.jsonl"),
+        SOVEREIGN_AUDIT_KEY="k" * 32,
     )
     app = create_app(settings=cfg, db_path=":memory:", token_verifier=verifier, repo_root=tmp_path / "repo")
 
@@ -163,6 +164,7 @@ def test_cross_tenant_isolation_returns_404_never_403(tmp_path: Path, idp_keys):
         SOVEREIGN_OIDC_ISSUER=ISSUER,
         SOVEREIGN_OIDC_AUDIENCE=AUDIENCE,
         SOVEREIGN_AUDIT_LOG=str(tmp_path / "audit.jsonl"),
+        SOVEREIGN_AUDIT_KEY="k" * 32,
     )
     app = create_app(settings=cfg, db_path=":memory:", token_verifier=verifier, repo_root=tmp_path / "repo")
 

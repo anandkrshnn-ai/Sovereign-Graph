@@ -5,6 +5,7 @@
 # Required environment variables:
 #   SOVEREIGN_OIDC_ISSUER   (e.g. https://idp.example.com/realms/sovereign)
 #   SOVEREIGN_OIDC_AUDIENCE (e.g. sovereign-api)
+#   SOVEREIGN_AUDIT_KEY     (32+ random bytes, e.g. `openssl rand -hex 32`; keep it off the data volume)
 services:
   api:
     build:
@@ -25,6 +26,7 @@ services:
       SOVEREIGN_OIDC_AUDIENCE: ${SOVEREIGN_OIDC_AUDIENCE:-sovereign-api}
       SOVEREIGN_DATA_DIR: /var/lib/sovereign
       SOVEREIGN_AUDIT_LOG: /var/lib/sovereign/audit.jsonl
+      SOVEREIGN_AUDIT_KEY: ${SOVEREIGN_AUDIT_KEY:?Set SOVEREIGN_AUDIT_KEY (32+ bytes) for production}
       SOVEREIGN_DUCKDB_PATH: /var/lib/sovereign/memory.duckdb
       SOVEREIGN_ALLOW_REMOTE_LLM: ${SOVEREIGN_ALLOW_REMOTE_LLM:-false}
       SOVEREIGN_MAX_BODY_BYTES: ${SOVEREIGN_MAX_BODY_BYTES:-1048576}
