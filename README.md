@@ -7,7 +7,9 @@ Every read is checked against policy before it happens, every decision is writte
 carries the time it was true and the time you learned it — and it all runs inside your VPC, with no data leaving the box.
 
 ```bash
-pip install -e . && python main.py      # → http://localhost:8000/docs
+# Development mode is opt-in. Without these two variables the server runs in production mode and
+# refuses to start until OIDC is configured (see "Identity and tenancy" below).
+pip install -e . && SOVEREIGN_ENV=dev SOVEREIGN_ALLOW_DEV_HEADERS=1 python main.py   # → http://localhost:8000/docs
 ```
 
 ⚠️ Read **[docs/limitations.md](docs/limitations.md)** before you rely on it: what this does *not* do yet, stated plainly.
@@ -20,10 +22,22 @@ pip install -e . && python main.py      # → http://localhost:8000/docs
 
 ---
 
-## What ships today (v0.2)
+## What ships today
+
+**Version.** The last tagged release is **v0.2.0**. `main` also contains Stage 0–2 (identity and tenancy,
+observability and resilience, deployment hardening), which is unreleased: see `[Unreleased]` in
+[CHANGELOG.md](CHANGELOG.md). Nothing here is tagged 0.3.0 yet.
 
 A local-first data-governance and semantic-model toolkit with one working end-to-end path:
 
+- **Identity and tenancy** (`packages/auth`) — in production every route except the four open ones needs a verified OIDC
+  bearer token; subject, roles and tenant come only from its claims. Entity rows, audit entries, policy rules and published
+  graph IRIs carry the tenant, and cross-tenant access returns `404`. Production refuses to start on unsafe configuration.
+  This is logical isolation, not physical: tenants share one DuckDB file and one audit log
+  ([limitations](docs/limitations.md)).
+- **Observability, resilience, deployment** — Prometheus/OpenMetrics `/metrics`, OpenTelemetry tracing (no egress unless
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set), PII-free JSON access logs, `/readyz`, request-size and rate limits, a hardened
+  `Dockerfile` and a production compose overlay ([docs/deployment.md](docs/deployment.md)).
 - **Governed entity API** — `POST /entities` → PII scan + write policy → bitemporal DuckDB store → hash-chained audit;
   `GET /entities/{id}`, `/as-of`, `/history` → read policy on role + resource tags → PII redaction for non-privileged
   roles → audit. Every read and write is audited. ([architecture](docs/architecture.md))
@@ -39,7 +53,7 @@ A local-first data-governance and semantic-model toolkit with one working end-to
   leaked. Neo4j client exercised by CI integration tests against a real `neo4j:5`.
 - **OKF enforcement runtime** — `packages/okf` loads an [Open Knowledge Format v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format)
   bundle and turns its *advisory* fields into decisions: `status: deprecated` → REJECT, a `not:` term in the query → REJECT,
-  `stale_after` passed → ESCALATE, no `verified` entry → ESCALATE, an Attested Computation with no receipt → REFUSE. Every
+  `stale_after` passed → ESCALATE, no `human:` verified entry (unverified, or verified only by a process or agent) → ESCALATE, an Attested Computation with no receipt → REFUSE. Every
   verdict lands in the hash chain. ([demo](demo/okf_refusals.py))
 - **Local AI bridge** — OpenAI-compatible client that refuses non-local hosts and redacts PII before inference.
 
@@ -174,32 +188,52 @@ to make before starting each one.
 ## Quick start — local
 ```bash
 git clone https://github.com/anandkrshnn-ai/Sovereign-Graph.git && cd Sovereign-Graph
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate     # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 pytest -q                      # unit + API tests; store tests use an in-process Graph Store; live-Neo4j tests skip unless NEO4J_URI is reachable
-python main.py                 # http://localhost:8000/docs
+
+# Development mode is opt-in. SOVEREIGN_ENV defaults to production, which refuses to start without OIDC.
+SOVEREIGN_ENV=dev SOVEREIGN_ALLOW_DEV_HEADERS=1 python main.py     # http://localhost:8000/docs
+# Windows PowerShell: $env:SOVEREIGN_ENV="dev"; $env:SOVEREIGN_ALLOW_DEV_HEADERS="1"; python main.py
 ```
 
-Try the governed slice:
+Leave the server running and try the governed slice from a second terminal. Here identity comes from the
+`X-Subject` / `X-Roles` headers, which the server honours **only** in this dev mode (use `curl.exe` in PowerShell):
 ```bash
 curl -s -X POST localhost:8000/entities -H 'content-type: application/json' \
      -H 'X-Subject: alice' -H 'X-Roles: admin' \
      -d '{"entity_id":"cust:1","entity_type":"customer","attributes":{"note":"aadhaar 4918 3750 2640"}}'
 curl -s localhost:8000/entities/cust:1 -H 'X-Subject: bob' -H 'X-Roles: analyst'   # note is redacted
-curl -s localhost:8000/audit/verify                                                 # chain is valid
+curl -s localhost:8000/audit/verify                                                 # "valid": true
 ```
+
+**Production in brief.** Identity then comes only from a verified OIDC bearer token, and the server refuses to start
+unless the configuration is safe:
+```bash
+SOVEREIGN_ENV=production \
+SOVEREIGN_OIDC_ISSUER=https://idp.example.com/realms/sovereign \
+SOVEREIGN_OIDC_AUDIENCE=sovereign-api \
+SOVEREIGN_AUDIT_LOG=/var/lib/sovereign/audit.jsonl \
+uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
+# callers send:  Authorization: Bearer <jwt>
+```
+The audit log must live outside the repository tree. All checks, the Docker overlay and probes:
+[docs/deployment.md](docs/deployment.md). A local Keycloak for trying OIDC: `docker compose --profile oidc up -d`.
 
 Optional live Neo4j: `docker compose up -d neo4j`, then
 `NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD=sovereign-dev pytest -m neo4j`.
 
 ## Quick start — Replit
-Import the repo, press **Run** (installs with `pip install -e .`), add Secrets from `.env.example`.
-Full steps: [docs/replit-bootstrap.md](docs/replit-bootstrap.md).
+Import the repo, press **Run** (installs with `pip install -e .`), add Secrets from `.env.example`. The Repl needs
+`SOVEREIGN_ENV=dev` and `SOVEREIGN_ALLOW_DEV_HEADERS=1` as Secrets to start without an OIDC provider; that is a demo
+posture, not a production one. Full steps: [docs/replit-bootstrap.md](docs/replit-bootstrap.md).
 
 ## API
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | liveness (always open) |
+| GET | `/health` · `/healthz` | liveness (always open) |
+| GET | `/readyz` | readiness: DuckDB, audit path, and `SOVEREIGN_STORE_URL` / `NEO4J_URI` when set; `503` names the failing components (always open) |
+| GET | `/metrics` | Prometheus / OpenMetrics scrape with `trace_id` exemplars (open unless `SOVEREIGN_METRICS_TOKEN` is set) |
 | POST | `/entities` | write an entity version (admin/compliance by default); PII types recorded; audited |
 | GET | `/entities/{id}` | current version; policy-checked, redacted for non-privileged roles; audited |
 | GET | `/entities/{id}/as-of?valid_at=…&tx_at=…` | bitemporal point-in-time read |
@@ -211,24 +245,33 @@ Full steps: [docs/replit-bootstrap.md](docs/replit-bootstrap.md).
 | POST | `/guardrails/freshness/check` | max-age + exponential-decay check |
 | POST | `/audit/log` · GET `/audit/entries` · GET `/audit/verify` | append, read and verify the audit chain |
 
-Caller identity is read from `X-Subject` and `X-Roles` headers (asserted, not authenticated — see
-[limitations](docs/limitations.md)). Set `SOVEREIGN_API_KEY` and send `X-API-Key` on everything except `/health`.
-A rejected read returns the same `404` as a missing entity, so callers can't probe for existence.
+### Identity and tenancy
+Every API route except `/health`, `/healthz`, `/readyz` and `/metrics` requires authentication (FastAPI's own `/docs`,
+`/redoc` and `/openapi.json` are also served without credentials; restrict them at the ingress). In `SOVEREIGN_ENV=production`
+(the default) that means a verified OIDC bearer token: subject, roles and tenant are taken only from its claims, a token
+without a tenant claim gets `401`, and anything sent in `X-Subject` / `X-Roles` is ignored. A request for another
+tenant's entity returns `404`. In `SOVEREIGN_ENV=dev` without OIDC, `SOVEREIGN_API_KEY` (compared in constant time)
+can guard requests, and `X-Subject` / `X-Roles` are honoured only when `SOVEREIGN_ALLOW_DEV_HEADERS=1` is also set.
+A rejected read returns the same `404` as a missing entity, so callers can't probe for existence. What this does not
+give you (shared DuckDB file and audit log across tenants, no encryption at rest) is in [limitations](docs/limitations.md).
 
 ## Repository layout
 ```
 main.py                     thin entry point (uvicorn main:app)
 packages/
-  api/                      sovereign_api: FastAPI app, governed entity slice
+  api/                      sovereign_api: FastAPI app, governed entity slice, metrics/tracing/readiness/limits middleware
+  auth/                     sovereign_auth: OIDC token verifier, JWKS cache, validated Settings, production startup gates
   guardrails/               PII packs · policy · freshness · hash-chained audit
   duckdb-memory/            bitemporal store, as-of queries, freshness in SQL
   neo4j-graph/              schema/Cypher, client, policy-governed traversal
   osi-adapter/              semantic model, fingerprint, join paths, check_answerable
   okf/                      sovereign_okf: OKF v0.2 loader + enforcement runtime
   local-ai-bridge/          local OpenAI-compatible client with PII redaction
+deploy/                     Keycloak realm for the local OIDC profile
+Dockerfile, docker-compose*.yml   hardened image, local stack, production overlay
 demo/                       okf_refusals.py + vendored acme_retail bundle (Apache-2.0, Google)
 bench/                      run.py: PII precision/recall vs baseline, policy latency, audit throughput
-docs/                       architecture · limitations · unique-features · phase1-temporal-freshness · replit-bootstrap
+docs/                       architecture · deployment · limitations · progress · unique-features · phase1-temporal-freshness · replit-bootstrap
 tests/                      unit, API end-to-end, regression, property tests; tests/integration = live Neo4j
 ```
 Everything installs as one distribution (`pip install -e .`); import names are `sovereign_<name>`.
