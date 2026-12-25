@@ -8,7 +8,7 @@ decision, a reason and an audit entry.
 Decision semantics
 ------------------
 * ``ALLOW``    -- serve it; the concept is current, verified and fresh.
-* ``ESCALATE`` -- serve only with a human in the loop (unverified, or stale).
+* ``ESCALATE`` -- serve only with a human in the loop (no ``human:`` verified entry, or stale).
 * ``REJECT``   -- refuse: deprecated, or the request matches a forbidden definition.
 * ``REFUSE``   -- cannot answer: an attested computation with no receipt to prove
   the number was produced the sanctioned way.
@@ -142,11 +142,19 @@ class OKFGuard:
                                f"{concept.id} is an Attested Computation and no attester receipt "
                                f"was supplied; the value cannot be vouched for"))
 
-        # R4 trust tier: unverified knowledge is a human decision, not an automatic one.
-        if concept.trust_tier is TrustTier.UNVERIFIED and intent in (Intent.READ, Intent.SERVE_VALUE):
-            candidates.append((Decision.ESCALATE, "okf.unverified",
-                               f"{concept.id} has no 'verified' entry (tier: unverified); "
-                               f"steward review required before it is served"))
+        # R4 trust tier: only a human: verified entry clears a concept for serving. A concept
+        # nobody verified, or one verified only by a process or an agent, is a human decision.
+        if intent in (Intent.READ, Intent.SERVE_VALUE):
+            if concept.trust_tier is TrustTier.UNVERIFIED:
+                candidates.append((Decision.ESCALATE, "okf.unverified",
+                                   f"{concept.id} has no 'verified' entry (tier: unverified); "
+                                   f"steward review required before it is served"))
+            elif concept.trust_tier is TrustTier.MACHINE_CONFIRMED:
+                actors = ", ".join(str(v.get("by")) for v in concept.verified)
+                candidates.append((Decision.ESCALATE, "okf.machine-confirmed",
+                                   f"{concept.id} is verified only by non-human actors ({actors}); "
+                                   f"steward review (a 'human:' verified entry) is required "
+                                   f"before it is served"))
 
         # R5 freshness: past stale_after is an escalation with the age attached.
         if concept.is_stale(now_dt) and intent is not Intent.HISTORICAL:

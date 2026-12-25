@@ -171,3 +171,77 @@ def test_audit_entries_never_store_the_query_text(guard):
     guard.check("metrics/gross-margin", query="revenue minus product cost only", now=NOW)
     entry = guard.audit.read()[-1]
     assert "revenue minus product cost" not in str(entry["payload"])
+
+
+# --- invariant 3: only a human: verified entry clears a concept for serving --------------
+PROFILER = {"by": "process:profiler-1", "at": "2026-07-01T09:00:00Z"}
+AGENT = {"by": "reference_agent/gemini-2.5-pro", "at": "2026-07-01T09:00:00Z"}
+HUMAN = {"by": "human:jsmith@acme", "at": "2026-07-02T09:00:00Z"}
+
+
+def _guard_with_verified(bundle, tmp_path, entries, concept_id="metrics/gross-margin"):
+    import copy
+    edited = copy.deepcopy(bundle)  # the bundle is immutable once a guard is built
+    edited.get(concept_id).verified[:] = [dict(e) for e in entries]
+    return OKFGuard(edited, audit=AuditLog(tmp_path / "a.jsonl"))
+
+
+@pytest.mark.parametrize("intent", [Intent.READ, Intent.SERVE_VALUE])
+@pytest.mark.parametrize("entries", [[PROFILER], [AGENT], [PROFILER, AGENT]],
+                         ids=["process", "producer-version", "several-machines"])
+def test_machine_confirmed_concepts_escalate(bundle, tmp_path, entries, intent):
+    g = _guard_with_verified(bundle, tmp_path, entries)
+    assert g.bundle.get("metrics/gross-margin").trust_tier is TrustTier.MACHINE_CONFIRMED
+    v = g.check("metrics/gross-margin", intent=intent, now=NOW)
+    assert v.decision is Decision.ESCALATE and v.rule == "okf.machine-confirmed"
+    text = " ".join(v.reasons)
+    assert all(e["by"] in text for e in entries)  # names the non-human verifiers
+    assert "steward review" in text and "human:" in text
+    assert v.evidence["trust"] == "machine-confirmed"
+
+
+@pytest.mark.parametrize("intent", [Intent.AUTHOR, Intent.HISTORICAL])
+def test_author_and_historical_are_not_escalated_for_machine_confirmed(bundle, tmp_path, intent):
+    g = _guard_with_verified(bundle, tmp_path, [PROFILER])
+    assert g.check("metrics/gross-margin", intent=intent, now=NOW).decision is Decision.ALLOW
+
+
+@pytest.mark.parametrize("entries", [[PROFILER, HUMAN], [HUMAN, AGENT]], ids=["machine-then-human",
+                                                                            "human-then-machine"])
+@pytest.mark.parametrize("intent", [Intent.READ, Intent.SERVE_VALUE])
+def test_a_human_verified_entry_clears_the_concept(bundle, tmp_path, entries, intent):
+    g = _guard_with_verified(bundle, tmp_path, entries)
+    assert g.bundle.get("metrics/gross-margin").trust_tier is TrustTier.HUMAN_REVIEWED
+    v = g.check("metrics/gross-margin", intent=intent, now=NOW)
+    assert v.decision is Decision.ALLOW and v.rule == "okf.allow"
+
+
+def test_unverified_keeps_its_own_rule_name(bundle, tmp_path):
+    g = _guard_with_verified(bundle, tmp_path, [])
+    v = g.check("metrics/gross-margin", now=NOW)
+    assert v.decision is Decision.ESCALATE and v.rule == "okf.unverified"
+
+
+def test_machine_confirmed_escalation_is_audited_without_changing_the_vocabulary(bundle, tmp_path):
+    g = _guard_with_verified(bundle, tmp_path, [PROFILER])
+    g.check("metrics/gross-margin", now=NOW)
+    payload = g.audit.read()[-1]["payload"]
+    assert (payload["decision"], payload["rule"], payload["trust"]) == (
+        "ESCALATE", "okf.machine-confirmed", "machine-confirmed")
+    assert {d.value for d in Decision} == {"ALLOW", "ESCALATE", "REJECT", "REFUSE"}  # no new decision
+
+
+def test_machine_confirmed_does_not_outrank_a_rejection(bundle, tmp_path):
+    g = _guard_with_verified(bundle, tmp_path, [PROFILER], "metrics/gross-margin-legacy")
+    assert g.check("metrics/gross-margin-legacy", now=NOW).decision is Decision.REJECT
+
+
+def test_demo_bundle_trust_tiers_and_decisions_are_unchanged(bundle, guard):
+    tiers = [c.trust_tier for c in bundle]
+    assert tiers.count(TrustTier.HUMAN_REVIEWED) == 8
+    assert tiers.count(TrustTier.UNVERIFIED) == 1
+    assert tiers.count(TrustTier.MACHINE_CONFIRMED) == 0
+    assert all(c.id == "skills/run-on-bq" for c in bundle if c.trust_tier is TrustTier.UNVERIFIED)
+    rules = {c.id: guard.check(c.id, intent=Intent.READ, now=NOW).rule for c in bundle}
+    assert "okf.machine-confirmed" not in rules.values()
+    assert rules["skills/run-on-bq"] == "okf.unverified"

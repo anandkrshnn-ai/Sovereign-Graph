@@ -69,6 +69,22 @@ this page wins. Last reviewed at Stage 2 — Observability, resilience, and depl
   it in prose). A clean impact report means "no linked dependent changed", not "nothing depends on this concept".
   Link or list every real dependency in `sources` to make the report complete.
 
+## OKF trust-tier enforcement
+- **Fixed: a concept verified only by a non-human actor was served without escalation.** `OKFGuard` escalated only
+  concepts with *no* `verified:` entry (`okf.unverified`). A concept whose only entries were `process:<id>` or
+  `<producer>/<version>` (tier `machine-confirmed`) returned `ALLOW`, so profiler or extraction output could be served
+  as if a steward had reviewed it. It now returns `ESCALATE` with rule `okf.machine-confirmed` on `read` and
+  `serve_value`, and the reason names the non-human actors. A concept needs at least one `human:` entry to be served
+  without a human in the loop. `author` and `historical` intents are unchanged. Proved by the invariant-3 tests in
+  `tests/test_okf.py`. The decision vocabulary is unchanged (ALLOW / ESCALATE / REJECT / REFUSE).
+- **The guard is stricter than the OKF v0.2 tiers, on purpose.** The spec treats `machine-confirmed` as an advisory
+  tier and the SHACL shapes still accept it, so such a bundle remains conformant. Only the runtime escalates.
+- **`human:` is a naming convention, not an authenticated identity.** The guard checks that the `by` string starts
+  with `human:`. Nothing proves the named person made the entry; anyone who can merge a change to the bundle can write
+  `human:anyone`. The control is code review on the bundle repository (see CODEOWNERS), not the guard.
+- **Only the guard applies this.** Paths that bypass `OKFGuard` (notably SPARQL against a published store, above) do not
+  escalate machine-confirmed or unverified concepts.
+
 ## Triple-store publishing
 - **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`
   exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store (no login). The `store-integration`
