@@ -1,0 +1,19 @@
+# Code owners. This file only names owners. Their review becomes mandatory when branch protection has
+# "Require review from Code Owners" enabled, which is a repository setting this file cannot turn on.
+# The last matching pattern wins, so a per-domain line below overrides the default above it.
+
+# Default owner of every OKF bundle until a domain steward is named.
+/demo/bundles/**   @anandkrshnn-ai
+/bundles/**        @anandkrshnn-ai
+
+# Per-domain stewards (template). Uncomment and replace the handles with real users or teams; a handle
+# that does not exist is reported as an error by GitHub, so none are active here.
+# /bundles/finance/**     @your-org/finance-stewards
+# /bundles/marketing/**   @your-org/marketing-stewards
+
+# The gate itself: changing the policy needs the same owner as changing the ontology.
+/.github/CODEOWNERS                    @anandkrshnn-ai
+/.github/pull_request_template.md      @anandkrshnn-ai
+/.github/workflows/ontology-pr.yml     @anandkrshnn-ai
+/scripts/check_migration_note.py       @anandkrshnn-ai
+/scripts/pr-check.sh                   @anandkrshnn-ai

@@ -89,6 +89,19 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
 - **Only the guard applies this.** Paths that bypass `OKFGuard` (notably SPARQL against a published store, above) do not
   escalate machine-confirmed or unverified concepts.
 
+## Ontology PR gate
+- **The migration-note check proves a note exists, not that it is right.** A breaking change passes once the PR
+  description has a `## Migration note` section with at least 20 characters of text (HTML comments don't count, so the
+  untouched template fails). Whether the note is accurate is the code owners' judgement.
+- **A failing check blocks a merge, and CODEOWNERS binds, only if the repository settings say so.** Branch protection
+  must require the **Ontology PR** check and **Code Owner review**; files in the repository cannot enable either. The
+  owner in `.github/CODEOWNERS` is a single account until per-domain stewards are named, and the per-domain lines are
+  commented-out templates.
+- **The workflow has been exercised locally, not yet on GitHub.** `tests/test_migration_note.py` and
+  `scripts/pr-check.sh` cover the decision against real impact reports; the workflow YAML is only parsed and
+  structurally checked until a real breaking PR and a real non-breaking PR have run it.
+- Only OKF bundles under `demo/bundles/` and `bundles/` trigger the check; a bundle kept elsewhere is not gated.
+
 ## Triple-store publishing
 - **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`
   exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store (no login). The `store-integration`

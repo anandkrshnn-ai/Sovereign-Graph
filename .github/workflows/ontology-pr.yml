@@ -8,6 +8,8 @@ name: Ontology PR
 
 on:
   pull_request:
+    # "edited" re-runs the gate when the description changes, so adding a migration note unblocks the PR.
+    types: [opened, synchronize, reopened, edited]
     paths:
       - "demo/bundles/**"
       - "bundles/**"
@@ -101,7 +103,8 @@ jobs:
           exit "$rc"
 
       - name: Comment on the pull request
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('impact.md') != ''
+        # Not on "edited": the report is already on the PR, and each description edit would add a duplicate.
+        if: always() && github.event.action != 'edited' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('impact.md') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh pr comment "${{ github.event.pull_request.number }}" --body-file impact.md
@@ -114,12 +117,17 @@ jobs:
           path: impact.md
           if-no-files-found: warn
 
-      - name: Fail on a breaking change
+      - name: Require a migration note for breaking changes
         if: always() && steps.impact.outcome == 'failure'
+        env:
+          # The description is untrusted text: hand it over through the environment, never
+          # interpolate it into the script below.
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          if [ -f impact.md ] && grep -E '\*\*[1-9][0-9]* breaking\*\*' impact.md; then
-            echo "::error::Breaking ontology change. The impact report is on this PR; add a migration note or revert."
+          if [ -f impact.md ] && grep -Eq '\*\*[1-9][0-9]* breaking\*\*' impact.md; then
+            # Fails unless the PR description has a "## Migration note" section with real content.
+            python scripts/check_migration_note.py --report impact.md
+          else
+            echo "::error::Could not produce a complete ontology impact report. See the Impact report step."
             exit 1
           fi
-          echo "::error::Could not produce a complete ontology impact report. See the Impact report step."
-          exit 1

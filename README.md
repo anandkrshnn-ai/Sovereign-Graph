@@ -162,7 +162,9 @@ Affects 3 dependent concept(s): `computations/revenue-ytd`, `metrics/refund-rate
 
 `--fail-on-breaking` exits 1, so a CI job can gate the merge. PRs that touch
 `demo/bundles/` or `bundles/` run [.github/workflows/ontology-pr.yml](.github/workflows/ontology-pr.yml),
-which posts the report on the PR and fails the job on a breaking change. `--base origin/main` reads the previous version straight out of
+which posts the report on the PR and fails the job on a breaking change unless the PR description has a
+`## Migration note` section (the PR template includes one; editing the description re-runs the check).
+[`.github/CODEOWNERS`](.github/CODEOWNERS) names the owners of each bundle domain. `--base origin/main` reads the previous version straight out of
 git instead of needing a second checkout. Dependents are found through markdown links and `sources` entries, and the report
 is deliberately conservative: an unknown dependent is reported as affected, never assumed safe.
 
