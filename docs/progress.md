@@ -10,7 +10,7 @@ Updated: **2026-12-25**
 - **Week 1 — tell the truth, cut the release**: 🟡 in progress on branch `week1-truth-and-release`, not merged. See "What is in flight".
 - **Next: Week 2** — see "Next tasks" below.
 - **Released version**: v0.2.0. Stage 0–2 are on `main` but unreleased; 0.3.0 has not been cut.
-- PR #4 (ADR-0001, hybrid pipeline for ontology discovery) is open as a gated design record. It is not the next stage.
+- PR #4 (ADR-0001, hybrid pipeline for Stage 5 ontology discovery) is open as a design record. Stage 5 is gated behind Gate B (issue #17) and is not the next stage. The stage sequence is in [implementation-runbook.md](implementation-runbook.md).
 
 ## Test, coverage and benchmark numbers
 
@@ -77,8 +77,8 @@ Week 1, on branch `week1-truth-and-release` (nothing pushed or merged yet):
 
 ## Next tasks (Week 2, tracked as GitHub issues)
 
-1. #8 — Connector protocol and a SQLAlchemy profiler (Postgres first, metadata only).
-2. #9 — Profile to a draft OKF bundle: draft and unverified, so it escalates until a steward signs.
+1. Stage 4.1, #8 — Connector protocol and a SQLAlchemy profiler (Postgres first, metadata only).
+2. Stage 4.2, #9 — Profile to a draft OKF bundle: draft and unverified, so it escalates until a steward signs.
 
 The rest of the plan is in the issue tracker: #10 and #11 (Week 3), #12 (Week 4), #13 to #16 (Week 5), #17 (Week 6).
 ## Review fixes applied to stage-1-identity
