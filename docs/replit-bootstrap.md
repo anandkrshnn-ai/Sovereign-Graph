@@ -15,10 +15,15 @@ lightweight set as `requirements-replit.txt`) and makes every `sovereign_*` pack
 `pip install -e ".[dev]"` if you also want pytest, ruff, hypothesis and PyYAML.
 
 ## 3. Configure Secrets
-Open **Tools → Secrets** and add values from `.env.example`. At minimum:
+Open **Tools → Secrets** and add values from `.env.example`. `SOVEREIGN_ENV` defaults to `production`, which refuses to
+start without an OIDC provider, so the two dev-mode Secrets below are required for this walkthrough. Dev mode takes
+identity from request headers and is a demo posture only; for anything real, configure OIDC instead
+([deployment.md](deployment.md)). At minimum:
 
 | Secret | Purpose |
 |---|---|
+| `SOVEREIGN_ENV` | Set to `dev` for this walkthrough. Leave unset (production) only when `SOVEREIGN_OIDC_ISSUER` is configured. |
+| `SOVEREIGN_ALLOW_DEV_HEADERS` | Set to `1` so the `X-Subject` / `X-Roles` headers used below are honoured. Ignored in production. |
 | `SOVEREIGN_API_KEY` | If set, every endpoint except `/health` requires the `X-API-Key` header. **Set this on any public Repl.** |
 | `SOVEREIGN_AUDIT_LOG` | Audit file path (default `data/audit.jsonl`) |
 | `SOVEREIGN_DUCKDB_PATH` | Entity store path (default `data/memory.duckdb`) |
@@ -42,7 +47,7 @@ curl localhost:8000/entities/cust:1 -H 'X-Roles: analyst'      # PAN redacted fo
 curl localhost:8000/audit/verify
 ```
 (Add `-H "X-API-Key: $SOVEREIGN_API_KEY"` to each call if you set the secret.)
-Interactive docs: open the Repl webview and append `/docs`.
+Interactive docs (dev mode only; production does not serve them): open the Repl webview and append `/docs`.
 
 ## 6. Run tests
 ```bash

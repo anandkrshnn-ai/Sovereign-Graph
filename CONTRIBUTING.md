@@ -20,6 +20,10 @@ Live Neo4j tests: `docker compose up -d neo4j` then
 ## Pull requests
 - One logical change per PR, with tests; CI (ruff + pytest on 3.10–3.12 + Neo4j integration) must be green.
 - Update `CHANGELOG.md` under *Unreleased*, and `docs/limitations.md` if you add or remove a limitation.
+- Changing an OKF bundle (`demo/bundles/` or `bundles/`)? Run `make pr-check` first. If the impact report says
+  **breaking**, the PR description needs a `## Migration note` section saying who is affected and how they migrate;
+  `PR_BODY_FILE=body.md make pr-check` applies the same rule locally. Code owners review bundle changes
+  ([`.github/CODEOWNERS`](.github/CODEOWNERS)).
 - Security issues: follow [SECURITY.md](SECURITY.md) instead of opening a PR or issue.
 
 By contributing you agree your work is licensed under Apache-2.0.

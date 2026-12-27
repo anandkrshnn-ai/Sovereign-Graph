@@ -9,6 +9,7 @@ This guide covers running Sovereign Graph safely in production. It reflects what
 - `SOVEREIGN_OIDC_ISSUER` must be set (static `SOVEREIGN_API_KEY` alone is rejected in production).
 - `SOVEREIGN_OIDC_AUDIENCE` should be set for strict audience checks (leaving it unset logs a startup warning).
 - `SOVEREIGN_ALLOW_DEV_HEADERS` must be `false`/`0`.
+- The API docs and schema routes (`/docs`, `/redoc`, `/openapi.json`) are not served in production (`404`).
 - `SOVEREIGN_API_KEY` must not be `change-me`.
 - `SOVEREIGN_AUDIT_LOG` must point outside the repository tree (e.g. `/var/lib/sovereign/audit.jsonl`).
 - `LOCAL_AI_BASE_URL` must point to a local host unless `SOVEREIGN_ALLOW_REMOTE_LLM=true` is explicitly set.

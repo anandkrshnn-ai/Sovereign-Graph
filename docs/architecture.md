@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: v0.2. Sections marked *(planned)* are designs, not code. Known gaps: [limitations.md](limitations.md).
+> Status: v0.2.0 plus the unreleased Stage 0–2 work on `main` (identity, tenancy, observability, deployment). Sections marked *(planned)* are designs, not code. Known gaps: [limitations.md](limitations.md).
 
 ## 1. Goals & principles
 - Local-first and sovereign: data, models and audit trail stay on infrastructure the user controls.
@@ -37,7 +37,9 @@ All packages install together with `pip install -e .`; import names are `soverei
 ## 4. The governed entity slice
 ### 4.1 Write: `POST /entities`, `POST /entities/{id}/correct`
 1. Validate the body (pydantic v2; entity ids `^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$`).
-2. Identify the caller from `X-Subject` / `X-Roles` (asserted; see limitations).
+2. Identify the caller from the verified principal: subject, roles and tenant come from the OIDC bearer token's claims
+   (`401` otherwise). `X-Subject` / `X-Roles` are honoured only in `SOVEREIGN_ENV=dev` with
+   `SOVEREIGN_ALLOW_DEV_HEADERS=1`, and are ignored in production. All entity access is scoped to the caller's tenant.
 3. Scan attribute values with the enabled PII packs → PII **types** (never values).
 4. Policy decision for `action=write` on the entity's tags (+ any `X-Resource-Tags`). Default rules: only
    `admin` / `compliance` may write. Non-ALLOW → `403`, audited with `applied=false`.
@@ -73,16 +75,18 @@ model-wide `require_valid_joins` gate (`422 invalid_joins`). Audited.
   read-write process per file, so run the API with one worker.
 
 ## 7. Security model
-Default-deny policy; optional API key (`SOVEREIGN_API_KEY`); no raw PII in logs; rejected reads indistinguishable from
+Default-deny policy; OIDC bearer-token authentication with tenant isolation (mandatory in production; a dev-only API
+key and dev headers are the non-production fallbacks); no raw PII in logs; rejected reads indistinguishable from
 missing data; traversal never reveals rejected nodes; local-only AI bridge by default. Audit chain is tamper-evident;
-anchoring the head hash *(planned)*. Gaps (OIDC, tenancy, encryption at rest): [limitations.md](limitations.md).
+anchoring the head hash *(planned)*. Gaps (physical tenant isolation, encryption at rest): [limitations.md](limitations.md).
 
 ## 8. Deployment topologies
 Laptop (venv) · Replit ([replit-bootstrap.md](replit-bootstrap.md)) · `docker compose up -d neo4j` for local Neo4j.
-A full container image of the API *(planned)*.
+Container image: a hardened `Dockerfile` and `docker-compose.prod.yml` ship; see [deployment.md](deployment.md).
 
 ## 9. Roadmap
-Next: write entities through to Neo4j and expose governed traversal over HTTP; audit-head anchoring; OIDC.
+Next: write entities through to Neo4j and expose governed traversal over HTTP; audit-head anchoring. Sequencing of the
+upcoming work is tracked in [progress.md](progress.md).
 Later: MCP façade, drift detection, deterministic replay. See [unique-features.md](unique-features.md).
 
 ## 10. Testing & CI

@@ -30,7 +30,9 @@ multi-hop reasoning, steward certification), then adds a governance and time lay
 | Policy-governed traversal (ALLOW/ESCALATE/REJECT) | 🟡 per-user permissions at the app layer | ❌ | ✅ per-path, order-independent, no leaks (reference impl); policy-gated entity reads over HTTP ✅ |
 | Freshness decay | ❌ | ❌ | ✅ exponential decay score + max-age thresholds |
 | PII detection / redaction at the boundary | 🟡 optional PII tagging at ingest | ❌ | ✅ US + India packs (Aadhaar/Verhoeff, PAN, GSTIN checksum, IFSC, UPI, +91, EPIC, passport, DL); redaction on reads; never logs raw values |
-| Tamper-evident audit | ❌ | ❌ | ✅ SHA-256 hash-chained JSONL, multi-process safe, `/audit/verify` |
+| Authenticated identity + tenant isolation | not documented | varies | ✅ OIDC bearer-token verification (`packages/auth`); subject, roles and tenant only from verified claims; cross-tenant access returns `404`. Logical isolation: tenants share one DuckDB file and audit log. Live-IdP proof is not in CI yet 🟡 |
+| Operational observability | not documented | varies | ✅ Prometheus/OpenMetrics, OpenTelemetry tracing and PII-free JSON logs; no egress unless an OTLP endpoint is set; `/readyz`, body-size and rate limits |
+| Tamper-evident audit | ❌ | ❌ | ✅ SHA-256 hash-chained JSONL; cross-process safe on POSIX only; `/audit/verify` |
 | Hardware-anchored attestation | ❌ | ❌ | 🗺 PTV-compatible anchoring of audit head hash |
 | Self-healing drift detection | ❌ | ❌ | 🗺 |
 | Counterfactual paths | ❌ | ❌ | 🗺 |
@@ -40,7 +42,7 @@ multi-hop reasoning, steward certification), then adds a governance and time lay
 | Idempotent GitOps fingerprinting | ❌ | ❌ | ✅ canonical SHA-256 `fingerprint(model)`; idempotent upserts |
 | Privacy-preserving / offline mode | ❌ (server + hosted models) | ❌ | ✅ local-only bridge (refuses remote hosts), PII redaction before inference |
 | Multi-modal hooks | ❌ | 🟡 | 🗺 |
-| Deployment | Server + Postgres/pgvector | varies | Single process; DuckDB file; Neo4j optional (CI integration-tested); runs on a laptop or Replit |
+| Deployment | Server + Postgres/pgvector | varies | Single process (one worker; DuckDB file); Neo4j optional (CI integration-tested); hardened non-root `Dockerfile` and production compose overlay; production mode refuses to start without OIDC; runs on a laptop or Replit in dev mode |
 
 ## 2. Differentiators in detail
 
@@ -85,7 +87,7 @@ One logical ontology, multiple stores: DuckDB (analytical, bitemporal memory) an
 same `entity_id` and `content_hash`, so versions can be reconciled and queried across stores.
 
 ### 2.9 Deterministic replay + audit hash-chain — ✅ chain / 🗺 replay
-Every guardrail decision and every entity read/write is appended to a hash-chained log (safe across processes) with the inputs that mattered (roles, tags, PII types,
+Every guardrail decision and every entity read/write is appended to a hash-chained log (safe across processes on POSIX; thread-safe only on Windows) with the inputs that mattered (roles, tags, PII types,
 freshness). Combined with as-of queries, any past decision can be re-evaluated deterministically.
 
 ### 2.10 Idempotent GitOps fingerprinting — ✅
@@ -102,5 +104,7 @@ Extension points for images/PDF/audio: a modality-specific extractor produces en
 
 ## 3. Honest limitations
 The full, maintained list is in [limitations.md](limitations.md). In short: regex PII is not a compliance guarantee;
-the audit chain is tamper-*evident*, not tamper-*proof*, until anchoring lands; no OIDC or multi-tenant isolation; Neo4j
-is covered by CI integration tests but not yet wired into the API.
+the audit chain is tamper-*evident*, not tamper-*proof*, until anchoring lands; OIDC and tenant isolation are built, but
+tenancy is logical (one shared DuckDB file and audit log, no per-tenant encryption), there is no encryption at rest, and
+the live-IdP test is not yet part of default CI; the SPARQL endpoint of a published store is not behind `OKFGuard`;
+Neo4j is covered by CI integration tests but not yet wired into the API.
