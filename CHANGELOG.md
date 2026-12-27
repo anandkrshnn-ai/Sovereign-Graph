@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 ### Added
 - **PII confidence for Aadhaar and UPI (#16).** Findings carry an in-process `confidence` (`high`/`low`): Aadhaar is high with an Aadhaar/UID/KYC label nearby or 4-4-4 grouping, UPI is high for a handle in `KNOWN_UPI_HANDLES`. `scan_text(min_confidence="high")` is an opt-in filter. The default is unchanged: every finding is still reported and redacted (fail closed), and the serialised finding has no new field. Bench corpus extended to 2,360 synthetic strings with 260 harder Aadhaar/UPI cases; `bench/results.*`, README and `docs/limitations.md` regenerated from the same run. Decision pending: whether any deployment should default to strict mode (it misses 100 real-shaped identifiers on the extended corpus).
+- **Read-only MCP server over stdio (#12).** `python -m sovereign_api.mcp_server` exposes exactly four tools:
+  `check_answerable`, `okf_read_concept`, `entity_as_of` and `audit_verify`. The HTTP-backed tools run the real
+  FastAPI app through an in-process ASGI transport, so authentication, tenant scoping, policy, redaction and audit are
+  the HTTP code. Identity comes from a bearer token in the process environment verified by the same `TokenVerifier`
+  (dev fallback only under the same double lock); an unconfigured credential refuses to start. ALLOW, ESCALATE, REJECT
+  and REFUSE are results; a rejected entity read looks like a missing one. OKF bundles are bound to tenants by
+  `SOVEREIGN_MCP_BUNDLES`. `find_unguarded_tools` is the MCP counterpart of `find_unguarded_routes`. New optional
+  extra `mcp` (`mcp==2.3.0`, also in `dev`). No change to the OKF format, the audit entry format or the decision
+  vocabulary. `create_app` now exposes `app.state.resolve_principal` (the body of `require_caller`, unchanged).
 
 - **SPARQL fence (#14).** New `sovereign_okf.sparql_gate.SparqlGate` is the sanctioned SPARQL read path: verified principal, static restriction to `GRAPH <urn:sg:<tenant>:...>` (SELECT only; no `GRAPH ?g`, default graph, `FROM`, `SERVICE`, IRI functions or Update), policy decision on `query` (default: admin/compliance only), a `sparql.query` audit entry before execution (query SHA-256, never the text), and paging pushed to the store. A cross-tenant attempt is REJECTed and audited, proved by `store`-marked tests against live Fuseki and Oxigraph. In production, setting `SOVEREIGN_STORE_URL` now requires `SOVEREIGN_STORE_QUERY_ACCESS=authenticated|network`; `authenticated` is verified at startup with an anonymous probe that must get 401/403. Audit entry format and decision vocabulary are unchanged (one new `event_type` string). `docs/limitations.md` rewritten to match.
 ## [0.3.0] - 2026-12-27

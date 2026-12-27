@@ -152,8 +152,41 @@ this page wins. Last reviewed for the 0.3.0 release (`main` at `a4a700e`, 2026-1
   3): it serves raw triples, which is why the default policy limits it to privileged roles. It depends on rdflib's SPARQL
   parser agreeing with the store's about IRIs and graph names. Graphs published without a tenant (`urn:sg:<bundle>`)
   are readable by no tenant through the gate. Tenant isolation is therefore enforced for gated reads, not by the store.
+
+## MCP facade (read-only, stdio)
+- **Four read tools, stdio only.** `check_answerable`, `okf_read_concept`, `entity_as_of`, `audit_verify`. No write tool,
+  no resources or prompts, no HTTP/SSE transport, no hosted deployment. Run it as a child process of the agent host.
+- **The credential is fixed for the life of the process.** `SOVEREIGN_MCP_TOKEN` is read once at start and re-verified on
+  every call, so an expired token turns every later call into an `unauthenticated` tool error; there is no refresh.
+  Anyone who can read the process environment can read the token. With OIDC configured the verifier still fetches the
+  issuer's JWKS, which is configured egress, not default egress.
+- **`SOVEREIGN_API_KEY` is not a credential here.** A shared secret held by the server process would authenticate
+  itself, so the facade starts only with OIDC or the dev double lock (`SOVEREIGN_ENV=dev` and
+  `SOVEREIGN_ALLOW_DEV_HEADERS=1`); in dev mode the identity is `SOVEREIGN_MCP_SUBJECT` / `SOVEREIGN_MCP_ROLES`.
+- **Bundles are bound to tenants by server configuration, not by the bundle.** `SOVEREIGN_MCP_BUNDLES` is a JSON object
+  of tenant id to bundle directory. The OKF format has no tenant field and this change does not add one. A caller whose
+  tenant has no bundle, or who asks for an unknown concept, gets the same `{"found": false}`. The OKF `okf.check` audit
+  entry now carries `tenant` (an existing audit field) only when called through the facade.
+- **An OKF REJECT discloses that the concept exists, within the caller's own tenant.** The Done-when for #12 requires
+  REJECT as a result for a deprecated concept, so `rule` and `reasons` are returned. The concept body and evidence are
+  returned only on ALLOW. Entity reads differ: a policy REJECT is returned as `{"found": false}`, exactly like a missing
+  entity (HTTP returns the same 404), and the REJECT is visible only in the audit log.
+- **Only the `read` and `serve_value` intents are exposed.** `historical` skips the trust-tier check and `author` is a
+  write intent, so neither is reachable. `has_receipt` is not a tool argument, so a `serve_value` call for an Attested
+  Computation is always REFUSE through the facade.
+- **`audit_verify` reports the whole shared chain to any authenticated caller**, as `GET /audit/verify` does.
+- **`check_answerable` has no policy decision**, as on HTTP: it is authenticated and audited, not policy-evaluated.
+- **The audit entries do not record the channel.** An MCP read and an HTTP read produce the same entry.
+- **The guardrail test checks wiring, not behaviour.** `find_unguarded_tools` fails for a tool with no declared guard or
+  whose declared HTTP route is missing or unauthenticated. That each tool body actually authenticates is proved by the
+  per-tool unauthenticated test, which iterates the registered tools.
+- **Zero egress is proved in-process, for non-loopback connects only.** The test patches `socket` while all four tools
+  run; the stdio subprocess tests prove behaviour, not absence of sockets.
+- **The SDK is pinned to `mcp==2.3.0`**, the newest release that supports Python 3.10 (2.4.0 and later need 3.11). It is
+  an optional extra, included in `dev`; `pip install -e .` alone does not install it.
+- **Windows:** the audit log is thread-safe only (see Audit log), and the facade shares it with the HTTP app.
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
-MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
+ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.
 
 ## Stage 1 review fixes (identity, tenancy, caller-supplied tags)
