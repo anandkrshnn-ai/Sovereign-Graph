@@ -20,6 +20,10 @@ Detection is regex-based with validation to cut false positives:
 * Indian mobiles: optional ``+91`` / ``91`` / ``0`` prefix, 10 digits starting 6-9; previews are
   computed from the normalised ``+91XXXXXXXXXX`` form
 * driving licence: valid state/UT code + 2-digit RTO + plausible issue year + 7 digits
+* confidence (Aadhaar, UPI only): an Aadhaar with an Aadhaar/UID/KYC label nearby or in 4-4-4 grouping, and a UPI ID
+  whose handle is in ``KNOWN_UPI_HANDLES``, are ``high``; a bare 12-digit number and an unknown ``handle@word`` are
+  ``low``. Every finding is still reported and redacted by default; ``min_confidence="high"`` is an opt-in filter.
+  A dotted domain after ``@`` is never a UPI ID.
 
 Findings never carry the raw matched value; only a masked preview, so scan results are safe to log.
 Pattern matching is a risk-reduction control, not a compliance guarantee (see docs/limitations.md).
@@ -102,12 +106,43 @@ IN_STATE_CODES = frozenset(
     "UK UP WB".split())
 
 
+#: UPI payment-service-provider handles (the part after ``@``), lower case. A snapshot of widely used NPCI handles,
+#: not an exhaustive or authoritative list: new handles appear, so a handle missing here is *low* confidence, not
+#: "not a VPA". Extend it as you meet real handles.
+KNOWN_UPI_HANDLES = frozenset(
+    "okhdfcbank okicici oksbi okaxis ybl ibl axl apl paytm upi sbi icici hdfcbank axisbank pnb boi cnrb "
+    "barodampay idfcbank idfcfirst fbl federal kotak yesbank yesbankltd ikwik postbank indus rbl aubank airtel "
+    "jio freecharge waicici waaxis wahdfcbank wasbi abfspay okbizaxis allbank unionbank uboi dbs hsbc citi sc "
+    "sib tmb kvb kbl dlb cub psb jupiter fam slice axisb centralbank cbin mahb ubi equitas ezeepay "
+    "timecosmos".split())
+
+CONFIDENCE_LEVELS = ("low", "high")
+
+# An Aadhaar-style label near the number raises confidence. `uid` must be a whole word (not in `guid`).
+_AADHAAR_CONTEXT_RE = re.compile(r"(?i)(?:aadh?a?a?r|adhaar|uidai|e-?kyc|\bkyc\b|\buid\b|unique\s+id)")
+_CONTEXT_BEFORE, _CONTEXT_AFTER = 40, 20
+
+
+def _aadhaar_confidence(text: str, m: "re.Match") -> str:
+    """High if the 12 digits use the grouped 4-4-4 layout or an Aadhaar/UID/KYC label is nearby.
+
+    A bare contiguous 12-digit number with no such context is low: it still looks like an Aadhaar, but about 1 in 10
+    random 12-digit business identifiers passes Verhoeff, so it is the main source of false positives.
+    """
+    if m.group(1):  # a separator was used: 1234 5678 9012 / 1234-5678-9012
+        return "high"
+    window = text[max(0, m.start() - _CONTEXT_BEFORE):m.start()] + " " + text[m.end():m.end() + _CONTEXT_AFTER]
+    return "high" if _AADHAAR_CONTEXT_RE.search(window) else "low"
+
+
 @dataclass(frozen=True)
 class PIIFinding:
     type: PIIType
     start: int
     end: int
     preview: str  # masked preview, never the raw value
+    # "high" or "low". In-process only: not part of to_dict(), so the wire format is unchanged.
+    confidence: str = "high"
 
     def to_dict(self) -> dict:
         return {"type": self.type.value, "start": self.start, "end": self.end, "preview": self.preview}
@@ -245,18 +280,26 @@ _PRIORITY = {
 
 
 def scan_text(text: str, types: Optional[Iterable[PIIType]] = None,
-              packs: Optional[Iterable[str]] = None) -> list[PIIFinding]:
+              packs: Optional[Iterable[str]] = None, min_confidence: str = "low") -> list[PIIFinding]:
     """Scan ``text`` and return non-overlapping findings sorted by position.
 
     ``types`` restricts detection to specific types; ``packs`` (default US + IN) selects packs.
     When both are given, a type must be in both.
+
+    ``min_confidence`` is ``"low"`` by default: every finding is returned and redacted, exactly as before confidence
+    existed (fail closed). ``"high"`` drops findings the detector marked low confidence (an Aadhaar-shaped number with
+    no label, a ``handle@word`` whose handle is not a known UPI PSP). That is an opt-in precision/recall trade-off:
+    a real identifier written without context would then not be reported, so do not use it for redaction without
+    reading docs/limitations.md.
     """
+    if min_confidence not in CONFIDENCE_LEVELS:
+        raise ValueError(f"min_confidence must be one of {CONFIDENCE_LEVELS}, got {min_confidence!r}")
     enabled = types_for_packs(packs)
     wanted = enabled & set(types) if types is not None else enabled
     cands: list[PIIFinding] = []
 
-    def add(t: PIIType, m: re.Match, preview: str) -> None:
-        cands.append(PIIFinding(t, m.start(), m.end(), preview))
+    def add(t: PIIType, m: re.Match, preview: str, confidence: str = "high") -> None:
+        cands.append(PIIFinding(t, m.start(), m.end(), preview, confidence))
 
     if PIIType.EMAIL in wanted:
         for m in _EMAIL_RE.finditer(text):
@@ -277,7 +320,8 @@ def scan_text(text: str, types: Optional[Iterable[PIIType]] = None,
     if PIIType.AADHAAR in wanted:
         for m in _AADHAAR_RE.finditer(text):
             if aadhaar_valid(m.group()):
-                add(PIIType.AADHAAR, m, "XXXX-XXXX-" + re.sub(r"\D", "", m.group())[-4:])
+                add(PIIType.AADHAAR, m, "XXXX-XXXX-" + re.sub(r"\D", "", m.group())[-4:],
+                    _aadhaar_confidence(text, m))
     if PIIType.GSTIN in wanted:
         for m in _GSTIN_RE.finditer(text):
             if gstin_valid(m.group()):
@@ -291,7 +335,7 @@ def scan_text(text: str, types: Optional[Iterable[PIIType]] = None,
     if PIIType.UPI in wanted:
         for m in _UPI_RE.finditer(text):
             local, _, psp = m.group().partition("@")
-            add(PIIType.UPI, m, f"{local[:1]}***@{psp}")
+            add(PIIType.UPI, m, f"{local[:1]}***@{psp}", "high" if psp.lower() in KNOWN_UPI_HANDLES else "low")
     if PIIType.IN_PHONE in wanted:
         for m in _IN_PHONE_RE.finditer(text):
             add(PIIType.IN_PHONE, m, "+91" + _mask(m.group(1) + m.group(2), 2))
@@ -311,6 +355,9 @@ def scan_text(text: str, types: Optional[Iterable[PIIType]] = None,
     for f in cands:
         if all(f.end <= a.start or f.start >= a.end for a in accepted):
             accepted.append(f)
+    # Filter after overlap resolution so a dropped low-confidence Aadhaar does not resurface as a US phone number.
+    if min_confidence == "high":
+        accepted = [f for f in accepted if f.confidence == "high"]
     return sorted(accepted, key=lambda f: f.start)
 
 

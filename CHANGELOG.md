@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **PII confidence for Aadhaar and UPI (#16).** Findings carry an in-process `confidence` (`high`/`low`): Aadhaar is high with an Aadhaar/UID/KYC label nearby or 4-4-4 grouping, UPI is high for a handle in `KNOWN_UPI_HANDLES`. `scan_text(min_confidence="high")` is an opt-in filter. The default is unchanged: every finding is still reported and redacted (fail closed), and the serialised finding has no new field. Bench corpus extended to 2,360 synthetic strings with 260 harder Aadhaar/UPI cases; `bench/results.*`, README and `docs/limitations.md` regenerated from the same run. Decision pending: whether any deployment should default to strict mode (it misses 100 real-shaped identifiers on the extended corpus).
 
 ## [0.3.0] - 2026-12-27
 

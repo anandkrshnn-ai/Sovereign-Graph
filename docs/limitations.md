@@ -13,12 +13,20 @@ this page wins. Last reviewed for the 0.3.0 release (`main` at `a4a700e`, 2026-1
   linked to a person; tune packs and policy to your context.
 - **PII does not block ingestion.** Writes record which PII types were present; protection is applied on reads
   (policy + redaction). Anyone with direct access to the DuckDB file sees raw values. There is no encryption at rest.
-- **Known false-positive hot spots (from `make bench`).** On the synthetic 2,100-string corpus, UPI detection has
-  precision 0.781 (56 false positives: any `handle@word` matches, e.g. `team@internal`, because there is no PSP
-  allowlist yet) and Aadhaar has precision 0.909 (20 false positives: 12-digit business identifiers that happen to pass
-  Verhoeff, which only context can rule out). Recall is 1.000 for every type on that corpus, but the corpus is
-  generated, not real enterprise data.
-
+- **Known false-positive hot spots (from `make bench`).** On the synthetic 2,360-string corpus (2,100 core strings plus
+  260 harder Aadhaar and UPI cases), shipped default precision is Aadhaar 0.684 (120 false positives) and UPI 0.674
+  (116), with recall 1.000 for every type; on the 2,100 core strings alone it is Aadhaar 0.909 and UPI 0.781, unchanged.
+  The cause is unchanged: about 1 in 10 random 12-digit numbers passes Verhoeff, and any `handle@word` without a dot
+  looks like a VPA.
+- **Aadhaar and UPI findings carry a confidence, but the default still redacts every one.** Aadhaar is `high` with an
+  Aadhaar/UID/KYC label within 40 characters before or 20 after, or in 4-4-4 grouping, and `low` when bare. UPI is
+  `high` when the handle is in `KNOWN_UPI_HANDLES` (a snapshot of common NPCI handles, not an authoritative list) and
+  `low` otherwise; a dotted domain after `@` is never UPI. Low findings are reported and redacted by default
+  (fail closed), so a real unlabelled Aadhaar or a VPA on a new PSP is still protected. `scan_text(...,
+  min_confidence="high")` drops low findings; it is opt-in and not wired to any policy, API route or environment
+  variable. On the synthetic extended corpus it gives Aadhaar precision 1.000 / recall 0.769 and UPI 1.000 / 0.833, and
+  misses 100 real-shaped identifiers (60 bare Aadhaar, 40 unlisted-handle VPAs) while false positives fall from 237 to
+  1. Whether any deployment should use it is an open decision. Confidence is not part of a finding's serialised form.
 ## Benchmarks
 - **The corpus is synthetic.** `bench/run.py` generates it, so precision/recall measure the detectors against that
   generator's distribution, not against real Indian enterprise data.
