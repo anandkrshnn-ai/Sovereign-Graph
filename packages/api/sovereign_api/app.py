@@ -23,6 +23,7 @@ Authentication & tenancy:
 from __future__ import annotations
 
 import hmac
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,7 @@ from opentelemetry.sdk.trace.export import SpanExporter
 from prometheus_client import CollectorRegistry
 from pydantic import BaseModel, Field
 
-from sovereign_auth import AuthError, Principal, Settings, TokenVerifier
+from sovereign_auth import AuthError, ConfigurationError, Principal, Settings, TokenVerifier
 from sovereign_duckdb_memory import (
     MemoryStore,
     MemoryStoreError,
@@ -63,6 +64,7 @@ from sovereign_osi_adapter import JoinValidationError, SemanticModel, check_answ
 from .observability import ObservabilityMiddleware, create_metrics, create_tracer_provider
 from .resilience import RequestLimitMiddleware, TokenBucketRateLimiter, check_readiness
 
+_log = logging.getLogger("sovereign_api.app")
 load_dotenv()
 
 ENTITY_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$"
@@ -233,6 +235,33 @@ def find_unguarded_routes(app: FastAPI) -> list[str]:
     return unguarded
 
 
+def _fence_store_query_endpoint(cfg: Settings) -> None:
+    """Production refuses to start with a triple store whose own SPARQL endpoint is not fenced (issue #14).
+
+    The settings gate already requires a declaration. ``authenticated`` is verified here with an anonymous probe;
+    ``network`` cannot be verified from inside the host and is only logged. Outside production an open endpoint
+    is a warning.
+    """
+    if not (cfg.store_url and cfg.store_url.strip()):
+        return
+    if cfg.store_query_access == "authenticated":
+        from sovereign_okf.sparql_gate import query_endpoint_requires_auth
+
+        ok, detail = query_endpoint_requires_auth(cfg.store_url.strip(), cfg.store_query_url)
+        if ok:
+            return
+        if cfg.is_production:
+            raise ConfigurationError(
+                "Refusing to start with insecure configuration:\n- SOVEREIGN_STORE_QUERY_ACCESS=authenticated is not "
+                f"verified: {detail}. The store's query endpoint answers anonymous callers, so anything that can reach it "
+                "can read every tenant graph without OKFGuard"
+            )
+        _log.warning("triple store query endpoint is not fenced (%s); direct SPARQL bypasses OKFGuard", detail)
+    elif cfg.store_query_access == "network":
+        _log.warning("SOVEREIGN_STORE_QUERY_ACCESS=network is an attestation and is not verified; "
+                     "the store query endpoint must be reachable only from trusted hosts")
+
+
 def create_app(
     audit_path: Optional[str] = None,
     policy_path: Optional[str] = None,
@@ -246,6 +275,7 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or Settings()
     cfg.validate_startup(audit_path=audit_path, repo_root=repo_root)
+    _fence_store_query_endpoint(cfg)
 
     audit_file = cfg.resolved_audit_log(audit_path)
     policy_file = policy_path or cfg.policy_file

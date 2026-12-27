@@ -127,11 +127,31 @@ this page wins. Last reviewed for the 0.3.0 release (`main` at `a4a700e`, 2026-1
   `verifiedBy`, negative definitions, links, bundle metadata, per-tenant named-graph isolation, and absence of stale
   triples after a re-sync. In CI these run against Fuseki (`SOVEREIGN_STORE_QUERY_URL=http://localhost:3030/ds/query`); by
   default they run against the in-process rdflib store, whose SPARQL engine is not Jena's. Not covered: any store other than Fuseki and Oxigraph, the
-  Fuseki *default* graph / union-graph behaviour (every query names its graph with `GRAPH <…>`), SPARQL Update, query
-  authorisation (the store's query endpoint is unauthenticated unless the store itself is configured; **OKFGuard is not
-  applied to SPARQL**, so anything that can reach the endpoint can read every tenant's graph), and result paging.
-  Tenant isolation here means graphs are separable by IRI, not that the store enforces it.
-
+  Fuseki *default* graph / union-graph behaviour (every query names its graph with `GRAPH <…>`), and SPARQL Update.
+  `TripleStore.query()` itself is unguarded by design: it is the internal client used by sync and the tests.
+- **The sanctioned SPARQL read path is `SparqlGate`; the store's own endpoint is only fenced, not controlled.**
+  `sovereign_okf.sparql_gate.SparqlGate.select()` takes a verified principal and refuses unless: the principal has a
+  subject and a well-formed tenant; the query is a parseable SELECT in which every triple pattern sits inside
+  `GRAPH <iri>` with a literal IRI starting `urn:sg:<tenant>:` (no `GRAPH ?g`, no default-graph patterns, no `FROM` /
+  `FROM NAMED`, no `SERVICE`, no IRI-named function calls, no Update); and the policy engine allows `query` on a
+  `sparql.restricted` resource (default policy: admin/compliance ALLOW, analyst/steward/agent ESCALATE, others REJECT).
+  Every call, allowed or denied, appends a `sparql.query` audit entry (decision, reason code, graph IRIs, SHA-256 of
+  the query, never the query text) *before* anything runs; if the entry cannot be written nothing runs. A cross-tenant
+  attempt is REJECTed and audited, proved against live Fuseki and Oxigraph by the `store`-marked tests. Results are paged
+  (`limit` default and cap 1000, `offset`), with `LIMIT`/`OFFSET` pushed to the store unless the query has its own
+  `LIMIT`/`OFFSET`/`VALUES` tail, in which case rows are cut after the store answers. No HTTP route serves SPARQL
+  (`tests/test_sparql_fence.py` asserts this), so the API has no SPARQL path to bypass.
+- **What the gate does not enforce.** It cannot stop a caller who reaches the store's own query endpoint directly; that
+  endpoint is open unless the store is configured otherwise (Fuseki and Oxigraph in the compose profiles are open).
+  The fence is at startup only: with `SOVEREIGN_ENV=production` and `SOVEREIGN_STORE_URL` set, the API refuses to start
+  unless `SOVEREIGN_STORE_QUERY_ACCESS` is `authenticated` or `network`. `authenticated` is verified: startup sends an
+  anonymous `SELECT` to the query endpoint and refuses unless it answers 401 or 403 (a 2xx, any other status, a timeout
+  or an unreachable store all refuse). `network` is an operator attestation that only trusted hosts can reach the
+  endpoint; nothing checks it. Outside production an open endpoint only logs a warning, and the check runs at startup
+  only, so a store reconfigured later is not noticed. The gate also does not apply OKF trust tiers per concept (invariant
+  3): it serves raw triples, which is why the default policy limits it to privileged roles. It depends on rdflib's SPARQL
+  parser agreeing with the store's about IRIs and graph names. Graphs published without a tenant (`urn:sg:<bundle>`)
+  are readable by no tenant through the gate. Tenant isolation is therefore enforced for gated reads, not by the store.
 ## Not built (roadmap, see [unique-features.md](unique-features.md))
 MCP access, ontology discovery, drift detection, deterministic replay, counterfactual paths, metric mining, hardware
 attestation, multi-modal extractors, a Postgres backend, a demo dataset, signed evidence packs.

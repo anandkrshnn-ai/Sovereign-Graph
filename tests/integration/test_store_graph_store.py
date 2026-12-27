@@ -518,3 +518,100 @@ def test_query_url_is_derived_from_the_graph_store_url(monkeypatch):
     assert derived("http://fuseki.test:3030/ds/data") == "http://elsewhere.test/sparql"
     # An explicit argument beats the environment.
     assert derived("http://fuseki.test:3030/ds/data", query_url="http://arg.test/q") == "http://arg.test/q"
+
+
+# --- SPARQL gate against the live store (issue #14) ---------------------------------------------------
+# Marked ``store`` by the module's pytestmark, so CI runs these against Fuseki and Oxigraph. The point of the
+# direct ``client.query`` calls is to show the store WOULD have served tenant B's graph: the denial below is
+# the gate's doing, not an empty result.
+
+TENANT_A, TENANT_B = "gate-a", "gate-b"
+GRAPH_A, GRAPH_B = f"urn:sg:{TENANT_A}:acme_retail", f"urn:sg:{TENANT_B}:acme_retail"
+
+
+@pytest.fixture()
+def two_tenants(publish):
+    bundle = load_bundle(BUNDLE)
+    publish(bundle, GRAPH_A)
+    publish(bundle, GRAPH_B)
+
+
+@pytest.fixture()
+def gate(client, tmp_path):
+    from sovereign_guardrails import AuditLog
+    from sovereign_okf.sparql_gate import SparqlGate
+
+    return SparqlGate(client, AuditLog(tmp_path / "gate-audit.jsonl"))
+
+
+def _caller(tenant, roles=("admin",)):
+    from sovereign_auth import Principal
+
+    return Principal(subject=f"user-{tenant}", roles=list(roles), tenant=tenant)
+
+
+def _audit_entries(gate):
+    import json
+
+    return [json.loads(line) for line in gate.audit.path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+COUNT = "SELECT (COUNT(*) AS ?n) WHERE {{ GRAPH <{g}> {{ ?s ?p ?o }} }}"
+
+
+def test_gate_serves_the_callers_own_tenant_graph_and_audits_it(two_tenants, gate, client):
+    (direct,) = client.query(COUNT.format(g=GRAPH_A))
+    (row,) = gate.select(_caller(TENANT_A), COUNT.format(g=GRAPH_A)).rows
+    assert int(row["n"]) == int(direct["n"]) > 0
+    (entry,) = _audit_entries(gate)
+    assert entry["tenant"] == TENANT_A and entry["payload"]["decision"] == "ALLOW"
+    assert entry["payload"]["graphs"] == [GRAPH_A]
+
+
+def test_cross_tenant_read_is_denied_and_audited_although_the_store_would_serve_it(two_tenants, gate, client):
+    from sovereign_okf.sparql_gate import SparqlDenied
+
+    (direct,) = client.query(COUNT.format(g=GRAPH_B))
+    assert int(direct["n"]) > 0  # the store itself answers: only the gate stands in the way
+    with pytest.raises(SparqlDenied) as exc:
+        gate.select(_caller(TENANT_A), COUNT.format(g=GRAPH_B))
+    assert exc.value.decision == "REJECT" and exc.value.reason == "sparql.cross-tenant-graph"
+    (entry,) = _audit_entries(gate)
+    assert entry["tenant"] == TENANT_A and entry["payload"]["decision"] == "REJECT"
+    assert entry["payload"]["reason"] == "sparql.cross-tenant-graph"
+
+
+@pytest.mark.parametrize("query,reason", [
+    ("SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g", "sparql.variable-graph"),
+    ("SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }", "sparql.default-graph"),
+    (f"SELECT (COUNT(*) AS ?n) FROM <{GRAPH_B}> WHERE {{ ?s ?p ?o }}", "sparql.dataset-clause"),
+    (f"SELECT ?s WHERE {{ GRAPH <{GRAPH_A}> {{ ?s ?p ?o }} }} LIMIT 1 # {GRAPH_B}", None),
+])
+def test_ways_around_the_graph_fence_are_denied_live(two_tenants, gate, query, reason):
+    from sovereign_okf.sparql_gate import SparqlDenied
+
+    if reason is None:  # a comment that merely mentions another tenant's graph is not a read of it
+        assert len(gate.select(_caller(TENANT_A), query).rows) == 1
+        return
+    with pytest.raises(SparqlDenied) as exc:
+        gate.select(_caller(TENANT_A), query)
+    assert exc.value.reason == reason
+
+
+def test_standard_role_escalates_and_unknown_role_is_rejected_live(two_tenants, gate):
+    from sovereign_okf.sparql_gate import SparqlDenied
+
+    for roles, decision in ((("analyst",), "ESCALATE"), ((), "REJECT")):
+        with pytest.raises(SparqlDenied) as exc:
+            gate.select(_caller(TENANT_A, roles), COUNT.format(g=GRAPH_A))
+        assert exc.value.decision == decision and exc.value.reason == "sparql.policy"
+
+
+def test_paging_is_pushed_down_to_the_live_store(two_tenants, gate):
+    q = f"{SG} SELECT ?id WHERE {{ GRAPH <{GRAPH_A}> {{ ?c sg:conceptId ?id }} }} ORDER BY ?id"
+    first = gate.select(_caller(TENANT_A), q, limit=3)
+    second = gate.select(_caller(TENANT_A), q, limit=3, offset=3)
+    assert len(first.rows) == 3 and first.truncated is True
+    assert len(second.rows) == 3 and not set(map(str, first.rows)) & set(map(str, second.rows))
+    everything = gate.select(_caller(TENANT_A), q, limit=1000)
+    assert [r["id"] for r in everything.rows[:3]] == [r["id"] for r in first.rows]
