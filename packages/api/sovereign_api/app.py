@@ -337,11 +337,18 @@ def create_app(
             tracer_provider.shutdown()
             store.close()
 
+    # The interactive docs and schema routes sit outside the auth guard, so production does not serve them.
+    doc_urls = (
+        {"docs_url": None, "redoc_url": None, "openapi_url": None}
+        if cfg.is_production
+        else {}
+    )
     app = FastAPI(
         title="Sovereign Graph",
         version=__version__,
         description="Governance and audit plane for AI agents that read enterprise data",
         lifespan=lifespan,
+        **doc_urls,
     )
     app.state.audit = audit
     app.state.store = store

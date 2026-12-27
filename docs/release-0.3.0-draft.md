@@ -54,10 +54,12 @@ The `[Unreleased]` text further down is copied verbatim from the file; consolida
   `docs/security-baseline.md` and `SECURITY.md` no longer describe identity as asserted or OIDC and tenancy as unbuilt.
 - `docs/implementation-runbook.md` has one stage sequence (Stages 0-2 done; 3 publish and review; 4 first governed
   pipeline; 5 discovery, gated; 6-7 unscheduled).
-- `docs/limitations.md` records that the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are served
-  without credentials, including in production mode.
+### Security
+- In `SOVEREIGN_ENV=production` the interactive API docs and schema (`/docs`, `/redoc`, `/openapi.json`) are no longer
+  served (`404`); they were reachable without credentials. Development mode is unchanged.
 
-### Carried over from `[Unreleased]` (Stages 0-2, verbatim)### Added
+### Carried over from `[Unreleased]` (Stages 0-2, verbatim)
+### Added
 - `TripleStore.query(sparql)` — SPARQL SELECT against the store, implemented by `RdfLibStore` (in-process) and `GraphStoreClient` (HTTP). The client posts to a query endpoint derived from the Graph Store URL (Fuseki `/ds/data` → `/ds/query`, Oxigraph `/store` → `/query`), overridable with `SOVEREIGN_STORE_QUERY_URL` or `query_url=`. Rows are `{variable: value}`; unbound variables are omitted; non-SELECT queries are refused.
 - CI asserts the *query result*, not just the fingerprint: against live Fuseki, the published named graph must answer SPARQL for every concept's status, trust tier and freshness dates, a concept's tags/`verifiedBy`/negative definition/links, the bundle fingerprint and concept count, per-tenant graph isolation, and absence of stale triples after a re-sync.
 
@@ -113,7 +115,6 @@ The `[Unreleased]` text further down is copied verbatim from the file; consolida
 > - Tenancy is logical: tenants share one DuckDB file and one audit log; there is no encryption at rest.
 > - The audit chain is tamper-evident, not tamper-proof; there is no head anchoring or signed evidence pack.
 > - `OKFGuard` is not applied to SPARQL: anything that can reach a store's query endpoint can read every tenant's graph.
-> - `/docs`, `/redoc` and `/openapi.json` are served without credentials.
 > - The migration-note check proves a note exists, not that it is correct; code-owner review binds only when branch
 >   protection requires it.
 > - Source connectors, steward promotion flow, MCP facade and ontology discovery are roadmap (Stages 4-5).

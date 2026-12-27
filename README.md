@@ -248,8 +248,8 @@ posture, not a production one. Full steps: [docs/replit-bootstrap.md](docs/repli
 | POST | `/audit/log` · GET `/audit/entries` · GET `/audit/verify` | append, read and verify the audit chain |
 
 ### Identity and tenancy
-Every API route except `/health`, `/healthz`, `/readyz` and `/metrics` requires authentication (FastAPI's own `/docs`,
-`/redoc` and `/openapi.json` are also served without credentials; restrict them at the ingress). In `SOVEREIGN_ENV=production`
+Every API route except `/health`, `/healthz`, `/readyz` and `/metrics` requires authentication, and in
+`SOVEREIGN_ENV=production` the interactive docs (`/docs`, `/redoc`, `/openapi.json`) are not served at all. In `SOVEREIGN_ENV=production`
 (the default) that means a verified OIDC bearer token: subject, roles and tenant are taken only from its claims, a token
 without a tenant claim gets `401`, and anything sent in `X-Subject` / `X-Roles` is ignored. A request for another
 tenant's entity returns `404`. In `SOVEREIGN_ENV=dev` without OIDC, `SOVEREIGN_API_KEY` (compared in constant time)

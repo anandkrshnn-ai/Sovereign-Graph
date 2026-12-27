@@ -78,8 +78,7 @@ model-wide `require_valid_joins` gate (`422 invalid_joins`). Audited.
 Default-deny policy; OIDC bearer-token authentication with tenant isolation (mandatory in production; a dev-only API
 key and dev headers are the non-production fallbacks); no raw PII in logs; rejected reads indistinguishable from
 missing data; traversal never reveals rejected nodes; local-only AI bridge by default. Audit chain is tamper-evident;
-anchoring the head hash *(planned)*. Gaps (physical tenant isolation, encryption at rest, unauthenticated API docs
-routes): [limitations.md](limitations.md).
+anchoring the head hash *(planned)*. Gaps (physical tenant isolation, encryption at rest): [limitations.md](limitations.md).
 
 ## 8. Deployment topologies
 Laptop (venv) · Replit ([replit-bootstrap.md](replit-bootstrap.md)) · `docker compose up -d neo4j` for local Neo4j.

@@ -47,7 +47,7 @@ curl localhost:8000/entities/cust:1 -H 'X-Roles: analyst'      # PAN redacted fo
 curl localhost:8000/audit/verify
 ```
 (Add `-H "X-API-Key: $SOVEREIGN_API_KEY"` to each call if you set the secret.)
-Interactive docs: open the Repl webview and append `/docs`.
+Interactive docs (dev mode only; production does not serve them): open the Repl webview and append `/docs`.
 
 ## 6. Run tests
 ```bash
