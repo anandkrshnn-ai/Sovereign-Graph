@@ -6,7 +6,11 @@ Confidence only changes what the opt-in ``min_confidence="high"`` mode reports; 
 import pytest
 
 from sovereign_guardrails.pii import (
-    KNOWN_UPI_HANDLES, PIIType, redact_text, scan_text, verhoeff_check_digit,
+    KNOWN_UPI_HANDLES,
+    PIIType,
+    redact_text,
+    scan_text,
+    verhoeff_check_digit,
 )
 
 
