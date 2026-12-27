@@ -79,6 +79,10 @@ class _UnauthenticatedError(Exception):
     """Internal marker mapped to HTTP 401 ``{"error": "unauthenticated"}``."""
 
 
+#: Public name for callers (the MCP facade) that resolve a principal through ``app.state.resolve_principal``.
+UnauthenticatedError = _UnauthenticatedError
+
+
 # ---- request models ---------------------------------------------------------------------------
 class PIIScanRequest(BaseModel):
     text: str
@@ -311,15 +315,14 @@ def create_app(
             max_token_bytes=cfg.oidc_max_token_bytes,
         )
 
-    def require_caller(
-        request: Request,
-        authorization: Optional[str] = Header(default=None),
-        x_api_key: Optional[str] = Header(default=None),
-        x_subject: Optional[str] = Header(default=None),
-        x_roles: Optional[str] = Header(default=None),
-        x_resource_tags: Optional[str] = Header(default=None),
+    def resolve_principal(
+        authorization: Optional[str],
+        x_api_key: Optional[str],
+        x_subject: Optional[str],
+        x_roles: Optional[str],
+        extra_tags: list[str],
     ) -> Principal:
-        extra_tags = _split(x_resource_tags)
+        """Resolve the caller from credentials. Shared by HTTP ``require_caller`` and the MCP facade."""
         if verifier is not None:
             # OIDC mode (mandatory in production): X-Subject / X-Roles are ignored completely.
             token = _extract_bearer_token(authorization)
@@ -329,31 +332,37 @@ def create_app(
                 principal = verifier.verify(token)
             except AuthError:
                 raise _UnauthenticatedError() from None
-            principal = principal.model_copy(update={"extra_tags": extra_tags})
-            request.state.tenant = principal.tenant
-            return principal
+            return principal.model_copy(update={"extra_tags": extra_tags})
 
         # Non-OIDC mode (dev/staging only; production startup refuses to reach here).
         if cfg.api_key:
             if not cfg.api_key_matches(x_api_key):
                 raise _UnauthenticatedError()
         if cfg.dev_headers_enabled:
-            principal = Principal(
+            return Principal(
                 subject=x_subject or "anonymous",
                 roles=_split(x_roles),
                 tenant=cfg.default_tenant or "default",
                 extra_tags=extra_tags,
                 auth_method="dev_headers",
             )
-            request.state.tenant = principal.tenant
-            return principal
-        principal = Principal(
+        return Principal(
             subject="anonymous",
             roles=[],
             tenant=cfg.default_tenant or "default",
             extra_tags=extra_tags,
             auth_method="api_key" if cfg.api_key else "dev_anonymous",
         )
+
+    def require_caller(
+        request: Request,
+        authorization: Optional[str] = Header(default=None),
+        x_api_key: Optional[str] = Header(default=None),
+        x_subject: Optional[str] = Header(default=None),
+        x_roles: Optional[str] = Header(default=None),
+        x_resource_tags: Optional[str] = Header(default=None),
+    ) -> Principal:
+        principal = resolve_principal(authorization, x_api_key, x_subject, x_roles, _split(x_resource_tags))
         request.state.tenant = principal.tenant
         return principal
 
@@ -388,6 +397,8 @@ def create_app(
     app.state.tracer_provider = tracer_provider
     app.state.shutting_down = False
     app.state.auth_dependency = require_caller
+    app.state.resolve_principal = resolve_principal
+    app.state.token_verifier = verifier
     secured = [Depends(require_caller)]
 
     # Middleware order: inner RequestLimitMiddleware, outer ObservabilityMiddleware.
