@@ -5,24 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Added
+- **OKF guard: only a `human:` verified entry clears a concept for serving.** A concept whose `verified:` entries are
+  all from non-human actors (`process:<id>` or `<producer>/<version>`, tier `machine-confirmed`) now ESCALATEs on
+  `read` and `serve_value` with rule `okf.machine-confirmed`, as an unverified concept already did
+  (`okf.unverified`). Previously it was served as ALLOW. `author` and `historical` are unchanged, SHACL is unchanged,
+  and the decision vocabulary is unchanged (one new rule name).
+- **Ontology PR gate policy.** A breaking ontology change passes only when the PR description has a `## Migration note`
+  section (`scripts/check_migration_note.py`); the workflow re-runs when the description is edited. New
+  `.github/pull_request_template.md` and `.github/CODEOWNERS` (owners for `demo/bundles/**` and `bundles/**`, a
+  commented per-domain template, and the gate files). `scripts/pr-check.sh` and `scripts/demo-ontology-pr.sh` apply
+  the same rule locally (`PR_BODY_FILE`).
+- **CI proof jobs.** `oidc-integration` runs the live Keycloak tests with `SOVEREIGN_REQUIRE_OIDC=1`;
+  `store-integration` is matrixed over Fuseki and Oxigraph with `SOVEREIGN_REQUIRE_STORE=1`.
+- `tests/test_ci_workflows.py` and `tests/test_migration_note.py` guard the workflow wiring and the gate.
 - `TripleStore.query(sparql)` — SPARQL SELECT against the store, implemented by `RdfLibStore` (in-process) and `GraphStoreClient` (HTTP). The client posts to a query endpoint derived from the Graph Store URL (Fuseki `/ds/data` → `/ds/query`, Oxigraph `/store` → `/query`), overridable with `SOVEREIGN_STORE_QUERY_URL` or `query_url=`. Rows are `{variable: value}`; unbound variables are omitted; non-SELECT queries are refused.
 - CI asserts the *query result*, not just the fingerprint: against live Fuseki, the published named graph must answer SPARQL for every concept's status, trust tier and freshness dates, a concept's tags/`verifiedBy`/negative definition/links, the bundle fingerprint and concept count, per-tenant graph isolation, and absence of stale triples after a re-sync.
-
-### Fixed
-- `test_3_concurrent_writers_keep_a_single_current_row` tolerates `TemporalConflictError` as well as `ConcurrentWriteError`: two writers racing to open a valid interval at the same instant is the temporal invariant working. The assertion that matters (exactly one current row) is unchanged.
-
-### Fixed
-- Caller-supplied `X-Resource-Tags` could **grant** access: a role-less caller adding `public` turned a 404 into a 200 ALLOW. Caller tags are now applied only when they make the decision more restrictive than the server-derived evaluation.
-- `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
-- A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
-
-### Fixed
-- Chunked request bodies now return **413** instead of `400 There was an error parsing the body`: the limit is enforced by reading up to the limit and replaying the body, so FastAPI's body-parse error handling no longer swallows the signal.
-- `/metrics` can be protected with `SOVEREIGN_METRICS_TOKEN` (default remains open; restrict at the ingress).
-- Rate-limited requests are now counted after routing, so a 429 appears in `sovereign_http_requests_total` and the access log as well.
-
-### Added
 - **Stage 2 — Observability, resilience, and deployment**:
   - Per-app Prometheus/OpenMetrics registry (`create_metrics`, exposed on `app.state.metrics_registry` and served at `GET /metrics` with `trace_id` exemplars) — avoids global registry duplicate-timeseries collisions across tests.
   - OpenTelemetry tracing (`create_tracer_provider`, `ObservabilityMiddleware`) using FastAPI route templates (`/entities/{entity_id}`) for both span attributes and Prometheus `route` labels (preventing entity-ID cardinality explosion), with zero outbound network calls when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset.
@@ -41,6 +41,37 @@ All notable changes to this project are documented here. The format follows
 - **Stage 0 baseline guardrails**: `pytest-randomly>=3.15` and `pytest-cov>=5.0` in `[dev]`, package coverage configuration across all seven `sovereign_*` packages, and a 91.8% coverage floor in CI (`.github/workflows/ci.yml`).
 - Non-blocking `dependency-audit` (`pip-audit`) CI job and `docs/security-baseline.md`.
 - `docs/progress.md` tracking baseline numbers, stage status, and next tasks across sessions.
+
+### Fixed
+- `tzdata` is now a runtime dependency. On Windows, a fresh `pip install -e .` pulled DuckDB 2.x without a time-zone
+  database and every entity write failed with `Time zone 'UTC' is not available to Python's zoneinfo`.
+- The README quick-start works from a fresh clone: development mode is opted into explicitly
+  (`SOVEREIGN_ENV=dev`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and the production OIDC path is described.
+- `test_3_concurrent_writers_keep_a_single_current_row` tolerates `TemporalConflictError` as well as `ConcurrentWriteError`: two writers racing to open a valid interval at the same instant is the temporal invariant working. The assertion that matters (exactly one current row) is unchanged.
+- Caller-supplied `X-Resource-Tags` could **grant** access: a role-less caller adding `public` turned a 404 into a 200 ALLOW. Caller tags are now applied only when they make the decision more restrictive than the server-derived evaluation.
+- `SOVEREIGN_ENV` now defaults to `production`; development is opt-in, so a deployment that forgets the variable is not left in the permissive posture.
+- A token with no tenant claim is rejected (401) instead of silently joining a shared `default` bucket. `SOVEREIGN_DEFAULT_TENANT` is the explicit opt-out for single-tenant deployments.
+- Chunked request bodies now return **413** instead of `400 There was an error parsing the body`: the limit is enforced by reading up to the limit and replaying the body, so FastAPI's body-parse error handling no longer swallows the signal.
+- `/metrics` can be protected with `SOVEREIGN_METRICS_TOKEN` (default remains open; restrict at the ingress).
+- Rate-limited requests are now counted after routing, so a 429 appears in `sovereign_http_requests_total` and the access log as well.
+
+### Changed
+- README, `docs/progress.md`, `docs/unique-features.md`, `docs/architecture.md`, `docs/replit-bootstrap.md`,
+  `docs/security-baseline.md` and `SECURITY.md` no longer describe identity as asserted or OIDC and tenancy as unbuilt.
+- `docs/implementation-runbook.md` has one stage sequence (Stages 0-2 done; 3 publish and review; 4 first governed
+  pipeline; 5 discovery, gated; 6-7 unscheduled).
+- **The `Ontology PR` check now reports on every pull request.** `ontology-pr.yml` no longer has a `paths:` filter, so a
+  pull request that touches no bundle still gets a result ("No bundle changes") instead of a check that never runs. The
+  required-check name is `Ontology PR`.
+- **DuckDB floor raised to `duckdb>=1.4`**, with no upper bound, in `pyproject.toml`, `requirements.txt`,
+  `requirements-replit.txt` and `packages/duckdb-memory/pyproject.toml` (database encryption, issue #15, needs 1.4). CI ran
+  DuckDB 2.0.1 on Python 3.11 and 3.12 and 1.5.6 on 3.10; no run exercises the 1.4 floor itself.
+- **The Oxigraph image in `docker-compose.yml` is pinned by digest** (`ghcr.io/oxigraph/oxigraph:latest@sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`), the
+  image the first green CI run pulled.
+
+### Security
+- In `SOVEREIGN_ENV=production` the interactive API docs and schema (`/docs`, `/redoc`, `/openapi.json`) are no longer
+  served (`404`); they were reachable without credentials. Development mode is unchanged.
 
 ## [0.2.0] - 2026-12-06
 

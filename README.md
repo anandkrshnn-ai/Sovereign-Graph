@@ -24,9 +24,9 @@ pip install -e . && SOVEREIGN_ENV=dev SOVEREIGN_ALLOW_DEV_HEADERS=1 python main.
 
 ## What ships today
 
-**Version.** The last tagged release is **v0.2.0**. `main` also contains Stage 0–2 (identity and tenancy,
-observability and resilience, deployment hardening), which is unreleased: see `[Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md). Nothing here is tagged 0.3.0 yet.
+**Version.** **0.3.0** (see [CHANGELOG.md](CHANGELOG.md)): Stage 0–2 (identity and tenancy, observability and resilience,
+deployment hardening) and the Week 1 work, on top of v0.2.0. The `v0.3.0` tag is created by the maintainer after the release
+pull request merges.
 
 A local-first data-governance and semantic-model toolkit with one working end-to-end path:
 

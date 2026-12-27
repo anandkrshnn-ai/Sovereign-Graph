@@ -75,6 +75,15 @@ def test_breaking_with_a_note_passes(gate, tmp_path):
     assert _run(gate, report, "Deprecates gross-margin.\n\n" + NOTE, tmp_path) == 0
 
 
+def test_a_passing_breaking_change_does_not_claim_an_enforced_review(gate, tmp_path, capsys):
+    """CODEOWNERS is advisory while there is a single owner, so the pass message must not say a review happens."""
+    report = _impact(tmp_path, breaking=True)
+    assert _run(gate, report, NOTE, tmp_path) == 0
+    out = capsys.readouterr().out.lower()
+    assert "code owners review" not in out
+    assert "not checked" in out and "advisory" in out
+
+
 @pytest.mark.parametrize("body", [
     None,
     "",

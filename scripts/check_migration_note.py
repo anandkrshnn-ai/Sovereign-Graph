@@ -16,7 +16,7 @@ Exit codes
 
 A usable note is a "## Migration note" (or "###") section of at least MIN_NOTE_CHARS non-space
 characters after HTML comments are removed, so the untouched PR template does not count. This
-checks that a note exists, not that it is right; the code owners review the content.
+checks that a note exists, not that it is right; reading the content is a human reviewer's job (CODEOWNERS is advisory).
 Standard library only, so CI needs no install step for it.
 """
 from __future__ import annotations
@@ -89,7 +89,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("Ontology change is not breaking; the impact report is informational and no migration note is required.")
         return 0
     if has_migration_note(body):
-        print("Breaking ontology change with a migration note: allowed. Code owners review the note.")
+        print(
+            "Breaking ontology change with a migration note: allowed. The note's content is not checked here; "
+            "a human reviewer should read it (CODEOWNERS is advisory)."
+        )
         return 0
     _error(
         "Breaking ontology change without a migration note. Add a '## Migration note' section to the pull "

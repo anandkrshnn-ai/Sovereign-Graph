@@ -8,5 +8,5 @@ from .pii import (DEFAULT_PACKS, HIGH_RISK_TYPES, PII_PACKS, PIIFinding, PIIType
 from .policy import (AccessRequest, Decision, EvaluationContext, PolicyDecision, PolicyEngine,
                      PolicyRule, RuleCondition, default_rules, tag_matches)
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [n for n in dir() if not n.startswith("_")]

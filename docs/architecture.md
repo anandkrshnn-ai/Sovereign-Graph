@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: v0.2.0 plus the unreleased Stage 0–2 work on `main` (identity, tenancy, observability, deployment). Sections marked *(planned)* are designs, not code. Known gaps: [limitations.md](limitations.md).
+> Status: v0.3.0 (Stage 0–2 and the Week 1 work on top of v0.2.0: identity, tenancy, observability, deployment). Sections marked *(planned)* are designs, not code. Known gaps: [limitations.md](limitations.md).
 
 ## 1. Goals & principles
 - Local-first and sovereign: data, models and audit trail stay on infrastructure the user controls.

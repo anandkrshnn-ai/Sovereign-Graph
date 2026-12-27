@@ -1,8 +1,7 @@
 # Limitations
 
 What Sovereign Graph does **not** do yet, stated plainly. If a claim elsewhere in this repo conflicts with this page,
-this page wins. Last reviewed in the Week 1 docs reconciliation, on top of Stage 2 — Observability, resilience, and
-deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
+this page wins. Last reviewed for the 0.3.0 release (`main` at `a4a700e`, 2026-12-27).
 
 ## Data protection
 - **Regex PII detection is not a compliance guarantee.** Detectors are patterns plus checksums (Luhn, Verhoeff, GSTIN
@@ -37,7 +36,7 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
   unreliable `flock` (some NFS setups) are not supported.
 
 ## Identity and tenancy
-- **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`, but it is not proven in CI. The `oidc-integration` job in `.github/workflows/ci.yml` is defined for exactly that and has not yet run on GitHub; this limitation stays until that job is green on `main`.
+- **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`; the `oidc-integration` CI job runs it against Keycloak on every push and pull request.
 - **API docs and schema are not served in production.** With `SOVEREIGN_ENV=production` the app is created with `docs_url`, `redoc_url` and `openapi_url` set to `None`, so `/docs`, `/redoc` and `/openapi.json` return `404` (`tests/test_api_docs.py`). `dev` serves them. `staging` also serves them, and they are not behind the auth guard there.
 - **Logical multi-tenancy, not physical isolation.** `tenant_id` (from verified token claims) isolates DuckDB entity rows via `TenantEntityRepository` (cross-tenant access returns `404`), tags audit entries, scopes policy rules, and namespaces published OKF graph IRIs (`urn:sg:<tenant>:<bundle>`). All tenants still share one DuckDB file and one audit log file; there is no per-tenant encryption key or physical store separation yet.
 - **In-process rate limiting and request size limits.** `SOVEREIGN_MAX_BODY_BYTES` (default 1 MiB, HTTP `413`) and `SOVEREIGN_RATE_LIMIT_RPS` / `SOVEREIGN_RATE_LIMIT_BURST` (token bucket, HTTP `429`) are enforced in-process. Rate limits are per-process and per-client IP (no distributed Redis/gateway backing yet).
@@ -90,13 +89,13 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
 ## Ontology PR gate
 - **The migration-note check proves a note exists, not that it is right.** A breaking change passes once the PR
   description has a `## Migration note` section with at least 20 characters of text (HTML comments don't count, so the
-  untouched template fails). Whether the note is accurate is the code owners' judgement.
-- **A failing check blocks a merge only if branch protection requires it, and that is not configured yet.** As of
-  2026-12-27 GitHub reports `main` as unprotected with no rulesets, so no check blocks a merge. The intended rule is to
-  require these eight checks: `Ontology PR`, `test (3.10)`, `test (3.11)`, `test (3.12)`, `neo4j-integration`,
-  `oidc-integration`, `store-integration (fuseki)` and `store-integration (oxigraph)`. `dependency-audit` is left out on
-  purpose: it is `continue-on-error`, so it reports success whatever it finds. Files in the repository cannot enable
-  branch protection.
+  untouched template fails). Whether the note is accurate is a reviewer's judgement; nothing enforces that review (CODEOWNERS is advisory).
+- **Branch protection on `main` requires the eight checks, and an administrator can bypass it.** Configured on 2026-12-27 and read
+  back from the GitHub API. Required status checks: `Ontology PR`, `test (3.10)`, `test (3.11)`, `test (3.12)`,
+  `neo4j-integration`, `oidc-integration`, `store-integration (fuseki)` and `store-integration (oxigraph)`. `strict` is off (a
+  branch need not be up to date with `main`), `enforce_admins` is off (admin bypass is on, so the owner can merge past a red
+  check), and no approvals are required. `dependency-audit` is left out on purpose: it is `continue-on-error`, so it reports
+  success whatever it finds. This is a repository setting, not a file, so it can change without a commit.
 - **CODEOWNERS is advisory.** Code Owner review is not required while Anandakrishnan is the sole owner: GitHub bars a
   pull request author from approving their own PR, so a required review would leave every PR the owner opens unmergeable
   without an admin bypass. `.github/CODEOWNERS` therefore names owners without binding anyone until a second maintainer
@@ -110,17 +109,16 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
   and `bundles/`; a bundle kept elsewhere is not gated.
 
 ## Triple-store publishing
-- **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`
+- **Live Graph Store coverage is Fuseki and Oxigraph in CI plus an in-process stand-in, not every vendor.** Default `pytest`
   exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store (no login). The `store-integration`
   CI job runs the same tests against Fuseki at `/ds/data` with basic auth from `SOVEREIGN_STORE_USER` /
-  `SOVEREIGN_STORE_PASSWORD`. The same job is now matrixed over Oxigraph too (`--profile store-oxigraph`, unpinned `latest` image), but that cell has never run, so Oxigraph stays unproven until it is green on `main`; and
+  `SOVEREIGN_STORE_PASSWORD`. The same job is matrixed over Oxigraph (`--profile store-oxigraph`, image `ghcr.io/oxigraph/oxigraph:latest@sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`), and
   GraphDB, Stardog and Blazegraph have not been run. The client always sends Turtle; content negotiation is untested.
 - **SPARQL assertions verify queryability of the published graph, not query performance or reasoning.** `GraphStoreClient.query()`
   / `RdfLibStore.query()` (SELECT only, POST, JSON results) are used by the `store`-marked tests to assert status, trust tier, freshness dates, tags,
   `verifiedBy`, negative definitions, links, bundle metadata, per-tenant named-graph isolation, and absence of stale
   triples after a re-sync. In CI these run against Fuseki (`SOVEREIGN_STORE_QUERY_URL=http://localhost:3030/ds/query`); by
-  default they run against the in-process rdflib store, whose SPARQL engine is not Jena's. Not covered: Oxigraph or any
-  other store's query endpoint (the Oxigraph URL derivation `…/store` → `…/query` is unit-tested, never run live), the
+  default they run against the in-process rdflib store, whose SPARQL engine is not Jena's. Not covered: any store other than Fuseki and Oxigraph, the
   Fuseki *default* graph / union-graph behaviour (every query names its graph with `GRAPH <…>`), SPARQL Update, query
   authorisation (the store's query endpoint is unauthenticated unless the store itself is configured; **OKFGuard is not
   applied to SPARQL**, so anything that can reach the endpoint can read every tenant's graph), and result paging.
