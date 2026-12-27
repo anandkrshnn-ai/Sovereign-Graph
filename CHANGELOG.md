@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **PII confidence for Aadhaar and UPI (#16).** Findings carry an in-process `confidence` (`high`/`low`): Aadhaar is high with an Aadhaar/UID/KYC label nearby or 4-4-4 grouping, UPI is high for a handle in `KNOWN_UPI_HANDLES`. `scan_text(min_confidence="high")` is an opt-in filter. The default is unchanged: every finding is still reported and redacted (fail closed), and the serialised finding has no new field. Bench corpus extended to 2,360 synthetic strings with 260 harder Aadhaar/UPI cases; `bench/results.*`, README and `docs/limitations.md` regenerated from the same run. Decision pending: whether any deployment should default to strict mode (it misses 100 real-shaped identifiers on the extended corpus).
 
+- **SPARQL fence (#14).** New `sovereign_okf.sparql_gate.SparqlGate` is the sanctioned SPARQL read path: verified principal, static restriction to `GRAPH <urn:sg:<tenant>:...>` (SELECT only; no `GRAPH ?g`, default graph, `FROM`, `SERVICE`, IRI functions or Update), policy decision on `query` (default: admin/compliance only), a `sparql.query` audit entry before execution (query SHA-256, never the text), and paging pushed to the store. A cross-tenant attempt is REJECTed and audited, proved by `store`-marked tests against live Fuseki and Oxigraph. In production, setting `SOVEREIGN_STORE_URL` now requires `SOVEREIGN_STORE_QUERY_ACCESS=authenticated|network`; `authenticated` is verified at startup with an anonymous probe that must get 401/403. Audit entry format and decision vocabulary are unchanged (one new `event_type` string). `docs/limitations.md` rewritten to match.
 ## [0.3.0] - 2026-12-27
 
 ### Added

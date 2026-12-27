@@ -138,6 +138,12 @@ class Settings(BaseSettings):
     rate_limit_rps: float = Field(default=0.0, validation_alias="SOVEREIGN_RATE_LIMIT_RPS", ge=0.0)
     rate_limit_burst: int = Field(default=60, validation_alias="SOVEREIGN_RATE_LIMIT_BURST", ge=1)
     store_url: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_STORE_URL")
+    # Direct access to the store's own SPARQL endpoint bypasses OKFGuard and the policy engine. In production the
+    # operator must say how it is fenced: "authenticated" (verified at startup by an anonymous probe) or "network"
+    # (only trusted hosts can reach it; an attestation, not verified).
+    store_query_url: Optional[str] = Field(default=None, validation_alias="SOVEREIGN_STORE_QUERY_URL")
+    store_query_access: Optional[Literal["authenticated", "network"]] = Field(
+        default=None, validation_alias="SOVEREIGN_STORE_QUERY_ACCESS")
     neo4j_uri: Optional[str] = Field(default=None, validation_alias="NEO4J_URI")
     readiness_timeout_seconds: float = Field(
         default=2.0, validation_alias="SOVEREIGN_READINESS_TIMEOUT_SECONDS", gt=0.0, le=30.0
@@ -148,6 +154,14 @@ class Settings(BaseSettings):
     def _normalize_env(cls, v: object) -> object:
         if isinstance(v, str):
             return v.strip().lower()
+        return v
+
+    @field_validator("store_query_access", mode="before")
+    @classmethod
+    def _normalize_store_query_access(cls, v: object) -> object:
+        if isinstance(v, str):
+            v = v.strip().lower()
+            return v or None
         return v
 
     @field_validator("default_tenant")
@@ -241,6 +255,11 @@ class Settings(BaseSettings):
                     "in production"
                 )
 
+            if self.store_url and self.store_url.strip() and not self.store_query_access:
+                errors.append(
+                    "SOVEREIGN_STORE_QUERY_ACCESS must be 'authenticated' or 'network' when SOVEREIGN_STORE_URL is set in "
+                    "production: the store's own SPARQL endpoint bypasses OKFGuard, so say how it is fenced"
+                )
             if self.local_ai_base_url and not self.allow_remote_llm and not is_local_url(self.local_ai_base_url):
                 errors.append(
                     f"LOCAL_AI_BASE_URL ({self.local_ai_base_url}) points at a non-local host while "
