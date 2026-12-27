@@ -3,7 +3,7 @@ type: BigQuery Table
 title: Customer Orders
 description: One row per completed customer order across web, mobile, and marketplace channels. The grain is the order, not the line item; per-line product detail lives in `order_lines`.
 resource: https://console.cloud.google.com/bigquery?p=acme&d=sales&t=orders
-tags: [sales, orders, revenue]
+tags: [sales, orders]
 generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-30T14:00:00Z }
 verified:
   - { by: human:kliu@acme, at: 2026-07-01T16:00:00Z }

@@ -6,7 +6,7 @@ tags: [finance, margin, headline-metric]
 generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-30T14:00:00Z }
 verified:
   - { by: human:jsmith@acme, at: 2026-07-01T09:00:00Z }
-status: stable
+status: deprecated
 stale_after: 2026-12-31T00:00:00Z
 not:
   - term: "revenue minus product cost only"
