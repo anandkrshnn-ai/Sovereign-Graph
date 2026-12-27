@@ -191,9 +191,9 @@ projection of git and nothing else. That pair is the whole authority model.
 
 **Left.**
 - Choose the authority (see Decision). The plumbing is vendor-neutral until you do.
-- Run the SPARQL assertions against Oxigraph in CI (issue #7; the matrix cell is defined in `ci.yml` but has not yet run; they are written store-agnostic;
-  only Fuseki is wired up). The Fuseki job is the first live run of these queries —
-  see `docs/limitations.md` for exactly what is unproven.
+- Oxigraph SPARQL assertions in CI (issue #7): the matrix cell ran green on PR #18 (run 52058391067) with the
+  image now pinned by digest. `docs/limitations.md` still lists Oxigraph as unproven until the release commit
+  after merge applies its edit (see the release draft); it wins until then.
 - UPI precision (0.781: no PSP allowlist, so `team@internal` is a VPA) is tracked as issue #16 in Stage 4, not here.
 
 **Acceptance.** Two CI runs publish once and no-op the second time (the

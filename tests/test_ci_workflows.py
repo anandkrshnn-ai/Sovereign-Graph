@@ -6,6 +6,7 @@ would skip instead of fail when its service is down.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -216,3 +217,9 @@ def test_detect_step_reports_bundle_changes_exactly(tmp_path, scenario, change, 
     assert ("changed=true" in output.read_text(encoding="utf-8")) is expected, scenario
     assert ("changed=false" in output.read_text(encoding="utf-8")) is (not expected), scenario
 
+
+def test_oxigraph_image_is_pinned_by_digest_and_keeps_a_readable_tag():
+    """The first CI run logged the digest of `latest`; the compose file now pins it so a later push of
+    `latest` cannot change what CI proves. The tag stays for readability (Docker resolves the digest)."""
+    image = COMPOSE["services"]["oxigraph"]["image"]
+    assert re.fullmatch(r"ghcr\.io/oxigraph/oxigraph:[\w.-]+@sha256:[0-9a-f]{64}", image), image

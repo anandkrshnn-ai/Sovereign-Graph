@@ -6,11 +6,14 @@ and the release notes before tagging. This file holds the exact text and command
 
 ## 1. Do not release until all of these are true
 
-- [ ] `oidc-integration` is green on `main` (new job; it has never run on GitHub).
-- [ ] `store-integration (fuseki)` and `store-integration (oxigraph)` are green on `main` (the Oxigraph cell has
-      never run; its image is the unpinned `latest`, and the job log prints the digest to pin).
+- [ ] `oidc-integration` is green on `main` (it ran green once, on PR #18; the condition still requires `main`).
+- [ ] `store-integration (fuseki)` and `store-integration (oxigraph)` are green on `main` (the Oxigraph cell ran
+      green once, on PR #18; its image is now pinned by digest in `docker-compose.yml`; the condition still
+      requires `main`).
 - [ ] `test` (Python 3.10, 3.11, 3.12) and `neo4j-integration` are green on `main`.
-- [ ] The Linux CI test count is read from that run and replaces the Windows figure in `docs/progress.md`
+- [ ] The Linux CI test count from the run on `main` is checked against `docs/progress.md`, which already carries the
+      PR #18 figures (313 passed, 4 skipped on 3.10, 3.11 and 3.12) as the canonical headline. The Windows figure
+      below is kept, labelled
       (`248 passed, 1 failed, 5 skipped` at `e445e0d`, and `264` after the OKF fix, were measured on Windows).
 - [ ] The `docs/limitations.md` edits in section 4 are applied, and only the ones whose job is green.
 - [ ] PR #4 (ADR-0001) is **not** part of this release; it is a design record for gated Stage 5 work.
@@ -143,7 +146,7 @@ with
 
 with
 
-> `The same job is matrixed over Oxigraph (`--profile store-oxigraph`, image `<pinned tag or digest>`), and `
+> `The same job is matrixed over Oxigraph (`--profile store-oxigraph`, image `ghcr.io/oxigraph/oxigraph:latest@sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`), and `
 
 and, in the "Not covered" sentence of the next bullet, remove "Oxigraph or any other store's query endpoint (the Oxigraph URL derivation `…/store` → `…/query` is unit-tested, never run live)" in favour of "any store other than Fuseki and Oxigraph". GraphDB, Stardog and Blazegraph remain unrun.
 

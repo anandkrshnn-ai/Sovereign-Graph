@@ -41,7 +41,10 @@ services:
       - fuseki-data:/fuseki
 
   oxigraph:
-    image: ghcr.io/oxigraph/oxigraph:latest
+    # Pinned by digest. The digest is what the first green CI run pulled for `latest` (PR #18, run 52058391067,
+    # 2026-12-27); the tag is kept for readability and Docker ignores it when a digest is present. To move the
+    # pin, take the new digest from the 'Record the image that ran' step of store-integration (oxigraph).
+    image: ghcr.io/oxigraph/oxigraph:latest@sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19
     profiles: ["store-oxigraph"]
     command: ["serve", "--location", "/data", "--bind", "0.0.0.0:7878"]
     ports:

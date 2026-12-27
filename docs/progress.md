@@ -14,18 +14,38 @@ Updated: **2026-12-25**
 
 ## Test, coverage and benchmark numbers
 
-Linux CI is the canonical test count and will replace the Windows figure below when it runs. Until then:
+### Canonical: Linux CI
 
-- **Measured on Windows at `e445e0d`** (Python 3.14.4, DuckDB 1.5.2): `248 passed, 1 failed, 5 skipped`. The failure is `tests/test_stage2_observability.py::test_zero_outbound_sockets_when_otlp_endpoint_is_unset` (a Windows asyncio self-pipe opens a loopback socket; it also fails on unmodified `main`). One of the skips is POSIX-only `fcntl` locking (`tests/test_review_regressions.py`); the others are 3 Neo4j and 1 live-OIDC test that need external services.
-- **On this branch after the OKF enforcement fix** (`10677a2`, same host and versions): `264 passed, 1 failed, 5 skipped`. The 16 extra passes are the new invariant-3 tests in `tests/test_okf.py`; the failure and the skips are unchanged.
-- **On this branch before the DuckDB floor change** (`911c966`, same host and versions): `311 passed, 1 failed, 5 skipped`. The 10 extra passes are `tests/test_api_docs.py`; the failure and the skips are unchanged.
-- **DuckDB.** Every figure above ran against DuckDB 1.5.2 (Python 3.14.4, Windows). The floor is now `duckdb>=1.4` with no upper bound (issue #15 will use database encryption). A separate fresh-venv run at `83b18f7` resolved DuckDB 2.0.1 and gave `265 passed, 1 failed, 5 skipped` (the same known failure), before the docs tests existed. Neither run tests the floor itself: CI installs the current release on Linux, and that run is the compatibility evidence. The 1.4 floor stays untested, and no CI cell pins `duckdb==1.4.*`, until issue #15 uses 1.4 encryption (decided 2026-12-27). `requirements-replit.txt` carries the same floor.
+PR #18, run 52058391067 at head `0102885`; all 8 jobs green. The default `test` job:
+
+| Python | Passed | Skipped | Failed | Coverage (CI floor 91.8%) | DuckDB CI installed |
+|---|---|---|---|---|---|
+| 3.10.22 | 313 | 4 | 0 | 92.44% (2,738 statements, 207 missed) | 1.5.6 |
+| 3.11.18 | 313 | 4 | 0 | 92.44% (2,738 statements, 207 missed) | 2.0.1 |
+| 3.12.16 | 313 | 4 | 0 | 92.40% (2,738 statements, 208 missed) | 2.0.1 |
+
+- **Skips.** The 4 skipped are the 3 Neo4j tests and 1 live-OIDC test the default job cannot run. They run in their own jobs: `neo4j-integration` 3 passed, `oidc-integration` 1 passed (against Keycloak), and `store-integration` 14 passed against Fuseki and 14 passed against Oxigraph (the first Oxigraph run). `dependency-audit` reported "No known vulnerabilities found".
+- **Collected tests**: 317 on Linux (313 + 4) and 317 on Windows (311 + 1 + 5).
+- **DuckDB.** pip resolved DuckDB 2.0.1 on Python 3.11 and 3.12 but 1.5.6 on Python 3.10 (the reason was not checked), with `tzdata` 2026.6 everywhere. The repository code therefore ran green on both 1.5.x and 2.0.x. The floor is `duckdb>=1.4` with no upper bound (issue #15 will use database encryption); the 1.4 floor itself stays untested, and no CI cell pins `duckdb==1.4.*`, until issue #15 uses 1.4 encryption (decided 2026-12-27). `requirements-replit.txt` carries the same floor.
+- **Triple-store images that ran.** `stain/jena-fuseki:5.0.0` at `sha256:9fb2bfb4a21e7332009d0f19e574e609ed9f3accbe9fae7433c7b4601ed3d7ec`; `ghcr.io/oxigraph/oxigraph:latest` at `sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`. The Oxigraph image is now pinned by that digest in `docker-compose.yml`, so a later push of `latest` cannot change what CI proves.
+
+### Local Windows runs (not canonical)
+
+Python 3.14.4, DuckDB 1.5.2. They differ from Linux CI in exactly two ways: `test_zero_outbound_sockets_when_otlp_endpoint_is_unset` fails on Windows (asyncio opens a loopback socket; it passes on Linux and also fails on unmodified `main` on Windows), and the POSIX-only `fcntl` locking test is skipped on Windows. 311 + 2 = 313 passes on Linux.
+
+- **At `e445e0d`**: `248 passed, 1 failed, 5 skipped`.
+- **On this branch after the OKF enforcement fix** (`10677a2`): `264 passed, 1 failed, 5 skipped`. The 16 extra passes are the new invariant-3 tests in `tests/test_okf.py`.
+- **On this branch before the DuckDB floor change** (`911c966`): `311 passed, 1 failed, 5 skipped`. The 10 extra passes are `tests/test_api_docs.py`.
+- A separate fresh-venv run at `83b18f7` resolved DuckDB 2.0.1 on Windows and gave `265 passed, 1 failed, 5 skipped`.
+- **Coverage**: `92.33%` (2,737 statements, 210 missed) via `python -m pytest -q --cov --cov-report=term`. That run skips the POSIX-only test, so the CI figures above are the ones to quote.
+
+### History and other figures
+
 - **Collected tests**: 244 at the PR #3 merge (`bbf7a58`) and 254 at `e445e0d`, via `python -m pytest --collect-only -q`.
-- **`236 passed, 4 skipped`** was measured at the PR #3 verification head `e7aaa0c`. Two fix commits merged after it and `e445e0d` added 10 collected tests, so it is history, not the current count.
-- **Coverage**: `92.22%` was recorded with that PR #3 verification (CI floor `91.8%`). On this branch, on Windows, `python -m pytest -q --cov --cov-report=term` reports `92.33%` (2,737 statements, 210 missed). That run skips the POSIX-only test, so treat the CI figure as canonical.
-- **Lint**: `python -m ruff check .` → `All checks passed!` at `10677a2`.
+- **`236 passed, 4 skipped`** was measured at the PR #3 verification head `e7aaa0c`. Two fix commits merged after it and `e445e0d` added 10 collected tests, so it is history, not the current count. The coverage recorded with it was `92.22%`.
+- **Lint**: `python -m ruff check .` → `All checks passed!` (re-run before each push).
 - **Benchmark (deterministic PII figures)**: `python bench/run.py` reproduces the README exactly: Aadhaar 0.909, PAN 1.000, GSTIN 1.000, IFSC 1.000, UPI 0.781, +91 mobile 0.995, Email 1.000, overall **0.948 P / 1.000 R** (482 → 77 false positives). These are measured on a synthetic 2,100-string corpus that `bench/run.py` generates, not on real enterprise data. Timings are machine-dependent and are not quoted here.
-- **Dependency audit**: the `pip-audit` result recorded at Stage 2 (no known vulnerabilities) has not been re-run for this update.
+
 ## What is done
 
 ### Stage 2 — Observability, resilience, and deployment (merged via PR #3)
@@ -75,7 +95,7 @@ Week 1, on branch `week1-truth-and-release` (nothing pushed or merged yet):
 - OKF guard fix: a concept with no `human:` verified entry (unverified or machine-confirmed) now escalates on read and serve-value (rule `okf.machine-confirmed`), recorded in `docs/limitations.md`.
 - Issue #5: docs reconciliation and a working quick-start (this change).
 - Issue #6: one stage sequence in the runbook, CODEOWNERS, and a migration note for breaking ontology PRs.
-- Issue #7: the CI proof jobs for live OIDC (Keycloak) and the Fuseki/Oxigraph store matrix are defined in `.github/workflows/ci.yml` and structurally tested (`tests/test_ci_workflows.py`); neither has run on GitHub yet, so the matching limitations stay. The 0.3.0 release is not cut; the version bump, changelog section and release notes are drafted in [release-0.3.0-draft.md](release-0.3.0-draft.md) and need approval.
+- Issue #7: the CI proof jobs for live OIDC (Keycloak) and the Fuseki/Oxigraph store matrix ran green on PR #18 (run 52058391067), including the first Oxigraph run. `docs/limitations.md` still lists both gaps: its edits are in [release-0.3.0-draft.md](release-0.3.0-draft.md) and apply in the release commit after merge. The 0.3.0 release is not cut and needs approval.
 
 ## Next tasks (Week 2, tracked as GitHub issues)
 

@@ -162,8 +162,8 @@ jobs:
           docker compose --profile "store-${{ matrix.store }}" logs "${{ matrix.store }}"
           exit 1
       - name: Record the image that ran
-        # The Oxigraph tag in docker-compose.yml is unpinned (latest). The digest printed here is the
-        # evidence for pinning it after the first green run.
+        # The Oxigraph image in docker-compose.yml is pinned by digest. This step logs what actually ran, so a
+        # deliberate pin update can take its new digest from here.
         run: |
           cid="$(docker compose --profile "store-${{ matrix.store }}" ps -q "${{ matrix.store }}")"
           image="$(docker inspect "$cid" --format '{{.Config.Image}}')"
