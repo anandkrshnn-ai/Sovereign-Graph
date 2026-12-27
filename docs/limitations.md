@@ -95,10 +95,13 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
   must require the **Ontology PR** check and **Code Owner review**; files in the repository cannot enable either. The
   owner in `.github/CODEOWNERS` is a single account until per-domain stewards are named, and the per-domain lines are
   commented-out templates.
-- **The workflow has been exercised locally, not yet on GitHub.** `tests/test_migration_note.py` and
-  `scripts/pr-check.sh` cover the decision against real impact reports; the workflow YAML is only parsed and
-  structurally checked until a real breaking PR and a real non-breaking PR have run it.
-- Only OKF bundles under `demo/bundles/` and `bundles/` trigger the check; a bundle kept elsewhere is not gated.
+- **The bundle path of the workflow has been exercised locally, not yet on GitHub.** `tests/test_migration_note.py` and
+  `scripts/pr-check.sh` cover the impact report and the migration-note decision against real impact reports; that
+  part of the workflow YAML is only parsed and structurally checked until a real breaking PR and a real non-breaking
+  bundle PR have run it. On a PR with no bundle changes the check reports success with a "no bundle changes" result
+  (`tests/test_ci_workflows.py` runs its detection script against real git repositories).
+- The check runs on every pull request, so it always reports, but it only evaluates OKF bundles under `demo/bundles/`
+  and `bundles/`; a bundle kept elsewhere is not gated.
 
 ## Triple-store publishing
 - **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`

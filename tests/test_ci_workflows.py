@@ -5,6 +5,10 @@ see, such as a compose profile that does not exist, a port that differs from the
 would skip instead of fail when its service is down.
 """
 import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +17,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+ONTOLOGY = yaml.safe_load((ROOT / ".github" / "workflows" / "ontology-pr.yml").read_text(encoding="utf-8"))
 REALM = json.loads((ROOT / "deploy" / "keycloak" / "sovereign-realm.json").read_text(encoding="utf-8"))
 
 
@@ -107,3 +112,107 @@ def test_only_fuseki_gets_credentials_and_they_match_the_compose_password_overri
 def test_each_store_cell_records_which_image_actually_ran():
     runs = _runs(CI["jobs"]["store-integration"])
     assert "RepoDigests" in runs, "log the image digest so the unpinned Oxigraph tag can be pinned from evidence"
+
+
+# ---- Ontology PR: must report on every pull request ----------------------------------------------
+# A path-filtered workflow never reports on pull requests that touch no bundle. If branch protection requires
+# its check, those pull requests then wait forever on a check that will never run.
+def _ontology_job() -> dict:
+    return ONTOLOGY["jobs"]["impact"]
+
+
+def test_ontology_workflow_runs_on_every_pull_request_not_only_bundle_ones():
+    pr = (ONTOLOGY.get("on") or ONTOLOGY.get(True))["pull_request"]
+    assert "paths" not in pr and "paths-ignore" not in pr
+    assert "edited" in pr["types"]  # editing the description must still re-run the gate
+
+
+def test_the_branch_protection_check_name_is_exact_and_unique():
+    assert _ontology_job()["name"] == "Ontology PR"
+    ci_names = {job.get("name", key) for key, job in CI["jobs"].items()}
+    assert "Ontology PR" not in ci_names
+
+
+def test_a_detect_step_decides_and_every_bundle_step_waits_for_it():
+    steps = _ontology_job()["steps"]
+    detect = next(s for s in steps if s.get("id") == "detect")
+    assert "git diff --name-only" in detect["run"]
+    assert "demo/bundles/" in detect["run"] and " bundles/" in detect["run"]
+    for step in steps:
+        if step is detect or str(step.get("uses", "")).startswith("actions/checkout"):
+            continue
+        condition = step.get("if", "")
+        if "changed != 'true'" in condition:
+            continue  # the "no bundle changes" step
+        assert "steps.detect.outputs.changed == 'true'" in condition, f"step runs without bundle changes: {step}"
+
+
+def test_no_bundle_changes_gives_a_clear_successful_result():
+    steps = _ontology_job()["steps"]
+    note = [s for s in steps if "changed != 'true'" in s.get("if", "")]
+    assert len(note) == 1
+    assert "No OKF bundle" in note[0]["run"] and "GITHUB_STEP_SUMMARY" in note[0]["run"]
+    assert "exit 1" not in note[0]["run"]
+
+
+def test_the_migration_note_gate_still_runs_with_the_pr_body_from_env():
+    gate = [s for s in _ontology_job()["steps"] if "check_migration_note.py" in s.get("run", "")]
+    assert len(gate) == 1 and "PR_BODY" in gate[0]["env"]
+    assert "steps.impact.outcome == 'failure'" in gate[0]["if"]
+
+
+def _bash():
+    if sys.platform == "win32":
+        git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+        return str(git_bash) if git_bash.exists() else None
+    return shutil.which("bash")
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.parametrize("scenario, change, expected", [
+    ("only a code file changed", {"packages/x.py": "y"}, False),
+    ("only a file under docs/bundles changed (not a bundle dir)", {"docs/bundles/note.md": "y"}, False),
+    ("a demo bundle concept changed", {"demo/bundles/acme/a.md": "changed"}, True),
+    ("a new top-level bundle was added", {"bundles/finance/new.md": "x"}, True),
+    ("a bundle concept was deleted", {"bundles/finance/b.md": None}, True),
+    ("nothing changed at all", {}, False),
+])
+def test_detect_step_reports_bundle_changes_exactly(tmp_path, scenario, change, expected):
+    bash = _bash()
+    if not bash or not shutil.which("git"):
+        pytest.skip("bash and git are required to run the workflow's detect script")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "ci@example.invalid")
+    _git(repo, "config", "user.name", "ci")
+    _git(repo, "config", "core.autocrlf", "false")
+    for name in ("demo/bundles/acme/a.md", "bundles/finance/b.md", "docs/bundles/note.md", "packages/x.py"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("base\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    for name, content in change.items():
+        target = repo / name
+        if content is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content + "\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "change")
+
+    script = next(s for s in _ontology_job()["steps"] if s.get("id") == "detect")["run"]
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    env = {**os.environ, "BASE_SHA": base, "GITHUB_OUTPUT": output.as_posix()}
+    done = subprocess.run([bash, "-c", script], cwd=repo, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert ("changed=true" in output.read_text(encoding="utf-8")) is expected, scenario
+    assert ("changed=false" in output.read_text(encoding="utf-8")) is (not expected), scenario
+
