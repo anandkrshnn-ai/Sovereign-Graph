@@ -16,26 +16,28 @@ Updated: **2026-12-25**
 
 ### Canonical: Linux CI
 
-PR #18, run 52058391067 at head `0102885`; all 8 jobs green. The default `test` job:
+PR #18, run 52059673838 at head `e2566e1`; all 9 checks green. The default `test` job:
 
 | Python | Passed | Skipped | Failed | Coverage (CI floor 91.8%) | DuckDB CI installed |
 |---|---|---|---|---|---|
-| 3.10.22 | 313 | 4 | 0 | 92.44% (2,738 statements, 207 missed) | 1.5.6 |
-| 3.11.18 | 313 | 4 | 0 | 92.44% (2,738 statements, 207 missed) | 2.0.1 |
-| 3.12.16 | 313 | 4 | 0 | 92.40% (2,738 statements, 208 missed) | 2.0.1 |
+| 3.10.22 | 325 | 4 | 0 | 92.33% | 1.5.6 |
+| 3.11.18 | 325 | 4 | 0 | 92.33% | 2.0.1 |
+| 3.12.16 | 325 | 4 | 0 | 92.37% | 2.0.1 |
 
-- **Skips.** The 4 skipped are the 3 Neo4j tests and 1 live-OIDC test the default job cannot run. They run in their own jobs: `neo4j-integration` 3 passed, `oidc-integration` 1 passed (against Keycloak), and `store-integration` 14 passed against Fuseki and 14 passed against Oxigraph (the first Oxigraph run). `dependency-audit` reported "No known vulnerabilities found".
-- **Collected tests**: 317 on Linux (313 + 4) and 317 on Windows (311 + 1 + 5).
-- **DuckDB.** pip resolved DuckDB 2.0.1 on Python 3.11 and 3.12 but 1.5.6 on Python 3.10 (the reason was not checked), with `tzdata` 2026.6 everywhere. The repository code therefore ran green on both 1.5.x and 2.0.x. The floor is `duckdb>=1.4` with no upper bound (issue #15 will use database encryption); the 1.4 floor itself stays untested, and no CI cell pins `duckdb==1.4.*`, until issue #15 uses 1.4 encryption (decided 2026-12-27). `requirements-replit.txt` carries the same floor.
-- **Triple-store images that ran.** `stain/jena-fuseki:5.0.0` at `sha256:9fb2bfb4a21e7332009d0f19e574e609ed9f3accbe9fae7433c7b4601ed3d7ec`; `ghcr.io/oxigraph/oxigraph:latest` at `sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`. The Oxigraph image is now pinned by that digest in `docker-compose.yml`, so a later push of `latest` cannot change what CI proves.
+- **First run, kept as history** (run 52058391067 at `0102885`, before the 12 workflow tests were added): 313 passed, 4 skipped, 0 failed on all three Pythons; coverage 92.44% / 92.44% / 92.40% (2,738 statements; 207 / 207 / 208 missed).
+- **Skips.** The 4 skipped are the 3 Neo4j tests and 1 live-OIDC test the default job cannot run. They run in their own jobs: `neo4j-integration` 3 passed, `oidc-integration` 1 passed (against Keycloak), and `store-integration` 14 passed against Fuseki and 14 passed against Oxigraph (the Oxigraph cell's first run was at `0102885`; at `e2566e1` it pulled the digest-pinned image). `dependency-audit` reported "No known vulnerabilities found" at both heads.
+- **Collected tests**: 329 on Linux at `e2566e1` (325 + 4) and 329 on Windows (323 + 1 + 5); 317 on both at `0102885`.
+- **DuckDB.** pip resolved DuckDB 2.0.1 on Python 3.11 and 3.12 but 1.5.6 on Python 3.10 (the reason was not checked), with `tzdata` 2026.6 everywhere, at both heads. The repository code therefore ran green on both 1.5.x and 2.0.x. The floor is `duckdb>=1.4` with no upper bound (issue #15 will use database encryption); the 1.4 floor itself stays untested, and no CI cell pins `duckdb==1.4.*`, until issue #15 uses 1.4 encryption (decided 2026-12-27). `requirements-replit.txt` carries the same floor.
+- **Triple-store images that ran.** `stain/jena-fuseki:5.0.0` at `sha256:9fb2bfb4a21e7332009d0f19e574e609ed9f3accbe9fae7433c7b4601ed3d7ec`; `ghcr.io/oxigraph/oxigraph:latest` at `sha256:85b1102114e7d6d234fe893adad291c6dfa2fb0967fe95c4761bf9d54b430f19`. The Oxigraph image is pinned by that digest in `docker-compose.yml`, so a later push of `latest` cannot change what CI proves.
 
 ### Local Windows runs (not canonical)
 
-Python 3.14.4, DuckDB 1.5.2. They differ from Linux CI in exactly two ways: `test_zero_outbound_sockets_when_otlp_endpoint_is_unset` fails on Windows (asyncio opens a loopback socket; it passes on Linux and also fails on unmodified `main` on Windows), and the POSIX-only `fcntl` locking test is skipped on Windows. 311 + 2 = 313 passes on Linux.
+Python 3.14.4, DuckDB 1.5.2. They differ from Linux CI in exactly two ways: `test_zero_outbound_sockets_when_otlp_endpoint_is_unset` fails on Windows (asyncio opens a loopback socket; it passes on Linux and also fails on unmodified `main` on Windows), and the POSIX-only `fcntl` locking test is skipped on Windows. 323 + 2 = 325 passes on Linux (311 + 2 = 313 at `0102885`).
 
 - **At `e445e0d`**: `248 passed, 1 failed, 5 skipped`.
 - **On this branch after the OKF enforcement fix** (`10677a2`): `264 passed, 1 failed, 5 skipped`. The 16 extra passes are the new invariant-3 tests in `tests/test_okf.py`.
 - **On this branch before the DuckDB floor change** (`911c966`): `311 passed, 1 failed, 5 skipped`. The 10 extra passes are `tests/test_api_docs.py`.
+- **At `e2566e1`** (after the Ontology PR and digest-pin tests): `323 passed, 1 failed, 5 skipped`. The 12 extra passes are the new tests in `tests/test_ci_workflows.py`.
 - A separate fresh-venv run at `83b18f7` resolved DuckDB 2.0.1 on Windows and gave `265 passed, 1 failed, 5 skipped`.
 - **Coverage**: `92.33%` (2,737 statements, 210 missed) via `python -m pytest -q --cov --cov-report=term`. That run skips the POSIX-only test, so the CI figures above are the ones to quote.
 

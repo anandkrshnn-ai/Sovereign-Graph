@@ -91,10 +91,16 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
 - **The migration-note check proves a note exists, not that it is right.** A breaking change passes once the PR
   description has a `## Migration note` section with at least 20 characters of text (HTML comments don't count, so the
   untouched template fails). Whether the note is accurate is the code owners' judgement.
-- **A failing check blocks a merge, and CODEOWNERS binds, only if the repository settings say so.** Branch protection
-  must require the **Ontology PR** check and **Code Owner review**; files in the repository cannot enable either. The
-  owner in `.github/CODEOWNERS` is a single account until per-domain stewards are named, and the per-domain lines are
-  commented-out templates.
+- **A failing check blocks a merge only if branch protection requires it, and that is not configured yet.** As of
+  2026-12-27 GitHub reports `main` as unprotected with no rulesets, so no check blocks a merge. The intended rule is to
+  require these eight checks: `Ontology PR`, `test (3.10)`, `test (3.11)`, `test (3.12)`, `neo4j-integration`,
+  `oidc-integration`, `store-integration (fuseki)` and `store-integration (oxigraph)`. `dependency-audit` is left out on
+  purpose: it is `continue-on-error`, so it reports success whatever it finds. Files in the repository cannot enable
+  branch protection.
+- **CODEOWNERS is advisory.** Code Owner review is not required while Anandakrishnan is the sole owner: GitHub bars a
+  pull request author from approving their own PR, so a required review would leave every PR the owner opens unmergeable
+  without an admin bypass. `.github/CODEOWNERS` therefore names owners without binding anyone until a second maintainer
+  exists. The per-domain lines are commented-out templates.
 - **The bundle path of the workflow has been exercised locally, not yet on GitHub.** `tests/test_migration_note.py` and
   `scripts/pr-check.sh` cover the impact report and the migration-note decision against real impact reports; that
   part of the workflow YAML is only parsed and structurally checked until a real breaking PR and a real non-breaking

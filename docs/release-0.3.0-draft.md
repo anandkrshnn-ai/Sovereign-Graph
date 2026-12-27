@@ -12,7 +12,7 @@ and the release notes before tagging. This file holds the exact text and command
       requires `main`).
 - [ ] `test` (Python 3.10, 3.11, 3.12) and `neo4j-integration` are green on `main`.
 - [ ] The Linux CI test count from the run on `main` is checked against `docs/progress.md`, which already carries the
-      PR #18 figures (313 passed, 4 skipped on 3.10, 3.11 and 3.12) as the canonical headline. The Windows figure
+      PR #18 figures (325 passed, 4 skipped on 3.10, 3.11 and 3.12, run 52059673838) as the canonical headline. The Windows figure
       below is kept, labelled
       (`248 passed, 1 failed, 5 skipped` at `e445e0d`, and `264` after the OKF fix, were measured on Windows).
 - [ ] The `docs/limitations.md` edits in section 4 are applied, and only the ones whose job is green.
@@ -118,8 +118,9 @@ The `[Unreleased]` text further down is copied verbatim from the file; consolida
 > - Tenancy is logical: tenants share one DuckDB file and one audit log; there is no encryption at rest.
 > - The audit chain is tamper-evident, not tamper-proof; there is no head anchoring or signed evidence pack.
 > - `OKFGuard` is not applied to SPARQL: anything that can reach a store's query endpoint can read every tenant's graph.
-> - The migration-note check proves a note exists, not that it is correct; code-owner review binds only when branch
->   protection requires it.
+> - The migration-note check proves a note exists, not that it is correct; CODEOWNERS is advisory (no Code Owner review
+>   is required while there is a single owner), and a failing check blocks a merge only once branch protection
+>   requires it, which it did not as of 2026-12-27.
 > - Source connectors, steward promotion flow, MCP facade and ontology discovery are roadmap (Stages 4-5).
 >
 > **Upgrading from 0.2.0**

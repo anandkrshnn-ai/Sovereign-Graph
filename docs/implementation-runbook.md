@@ -249,9 +249,12 @@ branches are left alone unless you pass `--force`.
   `scripts/demo-ontology-pr.sh` shows all three outcomes.
 
 **Left.**
-- Enable, in the GitHub repository settings, a branch-protection rule that requires the **Ontology PR** check and
-  **Code Owner review**. Files in the repository cannot turn these on; until they are on, a failing check is visible
-  but not binding and CODEOWNERS is advisory.
+- Enable, in the GitHub repository settings, a branch-protection rule on `main` that requires the eight checks listed in
+  `docs/limitations.md` (`Ontology PR`, `test (3.10)`, `test (3.11)`, `test (3.12)`, `neo4j-integration`,
+  `oidc-integration`, `store-integration (fuseki)`, `store-integration (oxigraph)`; not `dependency-audit`). Files in
+  the repository cannot turn this on, and `main` is unprotected as of 2026-12-27. Code Owner review is deliberately not
+  required while there is a single owner (GitHub bars self-approval), so CODEOWNERS is advisory until a second
+  maintainer exists.
 - A preview environment: `sync` the PR branch to a `pr-<number>` graph so a steward can query the proposed
   ontology before merging. Not scheduled.
 - Prove the workflow on GitHub: run it on a real breaking PR and a real non-breaking one. Locally, the gate logic
