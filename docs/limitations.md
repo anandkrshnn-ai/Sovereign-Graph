@@ -37,7 +37,7 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
   unreliable `flock` (some NFS setups) are not supported.
 
 ## Identity and tenancy
-- **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`, but not yet wired into a default CI job.
+- **OIDC is implemented (`packages/auth`), with dev-only fallbacks.** In `SOVEREIGN_ENV=production`, OIDC (`SOVEREIGN_OIDC_ISSUER`) is mandatory and unsafe defaults (`SOVEREIGN_API_KEY=change-me`, `SOVEREIGN_ALLOW_DEV_HEADERS=1`, audit log inside the repo tree, remote `LOCAL_AI_BASE_URL` with `SOVEREIGN_ALLOW_REMOTE_LLM=false`) fail fast at startup. `X-Subject` / `X-Roles` are double-locked (`SOVEREIGN_ENV=dev` **and** `SOVEREIGN_ALLOW_DEV_HEADERS=1`) and ignored in production. Live Keycloak verification is available via `docker compose --profile oidc up -d` and `pytest -m oidc`, but it is not proven in CI. The `oidc-integration` job in `.github/workflows/ci.yml` is defined for exactly that and has not yet run on GitHub; this limitation stays until that job is green on `main`.
 - **Interactive API docs are unauthenticated.** `/docs`, `/redoc` and `/openapi.json` return `200` without credentials,
   including in production mode, because they are FastAPI framework routes outside the route-guard check
   (`find_unguarded_routes` exempts them). They disclose route and schema names, not data. Restrict them at the ingress.
@@ -106,7 +106,7 @@ deployment (post-v0.2.0; `main` at `e445e0d`, 2026-12-25).
 - **Live Graph Store coverage is Fuseki in CI plus an in-process stand-in, not every vendor.** Default `pytest`
   exercises PUT/GET/DELETE over real HTTP against a minimal rdflib Graph Store (no login). The `store-integration`
   CI job runs the same tests against Fuseki at `/ds/data` with basic auth from `SOVEREIGN_STORE_USER` /
-  `SOVEREIGN_STORE_PASSWORD`. Oxigraph is in `docker-compose.yml` (`--profile store-oxigraph`) but is not in CI, and
+  `SOVEREIGN_STORE_PASSWORD`. The same job is now matrixed over Oxigraph too (`--profile store-oxigraph`, unpinned `latest` image), but that cell has never run, so Oxigraph stays unproven until it is green on `main`; and
   GraphDB, Stardog and Blazegraph have not been run. The client always sends Turtle; content negotiation is untested.
 - **SPARQL assertions verify queryability of the published graph, not query performance or reasoning.** `GraphStoreClient.query()`
   / `RdfLibStore.query()` (SELECT only, POST, JSON results) are used by the `store`-marked tests to assert status, trust tier, freshness dates, tags,

@@ -73,7 +73,7 @@ Week 1, on branch `week1-truth-and-release` (nothing pushed or merged yet):
 - OKF guard fix: a concept with no `human:` verified entry (unverified or machine-confirmed) now escalates on read and serve-value (rule `okf.machine-confirmed`), recorded in `docs/limitations.md`.
 - Issue #5: docs reconciliation and a working quick-start (this change).
 - Issue #6: one stage sequence in the runbook, CODEOWNERS, and a migration note for breaking ontology PRs.
-- Issue #7: CI proof jobs for live OIDC (Keycloak) and the Fuseki/Oxigraph store matrix. The 0.3.0 release itself is not cut and needs approval.
+- Issue #7: the CI proof jobs for live OIDC (Keycloak) and the Fuseki/Oxigraph store matrix are defined in `.github/workflows/ci.yml` and structurally tested (`tests/test_ci_workflows.py`); neither has run on GitHub yet, so the matching limitations stay. The 0.3.0 release is not cut; the version bump, changelog section and release notes are drafted in [release-0.3.0-draft.md](release-0.3.0-draft.md) and need approval.
 
 ## Next tasks (Week 2, tracked as GitHub issues)
 
