@@ -1,29 +1,30 @@
 # Sovereign Graph v1.0 — Progress
 
-Updated: **2026-12-25**
+Updated: **2026-12-27**
 
 ## Current stage
 
 - **Stage 0 — Baseline and guardrails**: ✅ merged (PR #1)
 - **Stage 1 — Identity, tenancy, secrets**: ✅ merged (PR #2)
-- **Stage 2 — Observability, resilience, and deployment**: ✅ merged (PR #3, merge commit `bbf7a58`). `main` is now at `e445e0d`, which adds SPARQL assertions on the published graph on top of it.
-- **Week 1 — tell the truth, cut the release**: 🟡 in progress on branch `week1-truth-and-release`, not merged. See "What is in flight".
+- **Stage 2 — Observability, resilience, and deployment**: ✅ merged (PR #3, merge commit `bbf7a58`). `e445e0d` later added SPARQL assertions on the published graph.
+- **Week 1 — tell the truth, cut the release**: ✅ merged (PR #18, merge commit `a4a700e`; CI on `main`, run 52073077206, all green). The 0.3.0 release pull request is its last item.
 - **Next: Week 2** — see "Next tasks" below.
-- **Released version**: v0.2.0. Stage 0–2 are on `main` but unreleased; 0.3.0 has not been cut.
+- **Release**: 0.3.0 (Stage 0–2 and Week 1) is in the release pull request; the `v0.3.0` tag is created by the maintainer after it merges. Previous release: v0.2.0.
 - PR #4 (ADR-0001, hybrid pipeline for Stage 5 ontology discovery) is open as a design record. Stage 5 is gated behind Gate B (issue #17) and is not the next stage. The stage sequence is in [implementation-runbook.md](implementation-runbook.md).
 
 ## Test, coverage and benchmark numbers
 
 ### Canonical: Linux CI
 
-PR #18, run 52059673838 at head `e2566e1`; all 9 checks green. The default `test` job:
+`main` after the PR #18 merge: run 52073077206 at `a4a700e`; all 8 push-triggered jobs green (the `Ontology PR` check runs on pull requests only). The default `test` job:
 
 | Python | Passed | Skipped | Failed | Coverage (CI floor 91.8%) | DuckDB CI installed |
 |---|---|---|---|---|---|
-| 3.10.22 | 325 | 4 | 0 | 92.33% | 1.5.6 |
-| 3.11.18 | 325 | 4 | 0 | 92.33% | 2.0.1 |
-| 3.12.16 | 325 | 4 | 0 | 92.37% | 2.0.1 |
+| 3.10.22 | 325 | 4 | 0 | 92.44% | 1.5.6 |
+| 3.11.18 | 325 | 4 | 0 | 92.44% | 2.0.1 |
+| 3.12.16 | 325 | 4 | 0 | 92.40% | 2.0.1 |
 
+- **PR #18 at `e2566e1`, kept as history** (run 52059673838, before the merge): 325 passed, 4 skipped on all three Pythons; coverage 92.33% / 92.33% / 92.37%.
 - **First run, kept as history** (run 52058391067 at `0102885`, before the 12 workflow tests were added): 313 passed, 4 skipped, 0 failed on all three Pythons; coverage 92.44% / 92.44% / 92.40% (2,738 statements; 207 / 207 / 208 missed).
 - **Skips.** The 4 skipped are the 3 Neo4j tests and 1 live-OIDC test the default job cannot run. They run in their own jobs: `neo4j-integration` 3 passed, `oidc-integration` 1 passed (against Keycloak), and `store-integration` 14 passed against Fuseki and 14 passed against Oxigraph (the Oxigraph cell's first run was at `0102885`; at `e2566e1` it pulled the digest-pinned image). `dependency-audit` reported "No known vulnerabilities found" at both heads.
 - **Collected tests**: 329 on Linux at `e2566e1` (325 + 4) and 329 on Windows (323 + 1 + 5); 317 on both at `0102885`.
@@ -91,13 +92,9 @@ Python 3.14.4, DuckDB 1.5.2. They differ from Linux CI in exactly two ways: `tes
 
 ## What is in flight
 
-Week 1, on branch `week1-truth-and-release` (nothing pushed or merged yet):
+Week 1 shipped in PR #18 (merge commit `a4a700e`): the steering file, the OKF trust rule (`okf.machine-confirmed`), the docs reconciliation (#5), the stage sequence, CODEOWNERS and the migration-note gate (#6), the CI proof jobs (#7: live OIDC, Fuseki and Oxigraph, all green on `main`), no API docs in production, and the DuckDB floor.
 
-- Steering file `.kiro/steering/sovereign-graph.md` with the always-on invariants.
-- OKF guard fix: a concept with no `human:` verified entry (unverified or machine-confirmed) now escalates on read and serve-value (rule `okf.machine-confirmed`), recorded in `docs/limitations.md`.
-- Issue #5: docs reconciliation and a working quick-start (this change).
-- Issue #6: one stage sequence in the runbook, CODEOWNERS, and a migration note for breaking ontology PRs.
-- Issue #7: the CI proof jobs for live OIDC (Keycloak) and the Fuseki/Oxigraph store matrix ran green on PR #18 (run 52058391067), including the first Oxigraph run. `docs/limitations.md` still lists both gaps: its edits are in [release-0.3.0-draft.md](release-0.3.0-draft.md) and apply in the release commit after merge. The 0.3.0 release is not cut and needs approval.
+In flight: the 0.3.0 release pull request (version bump, changelog, `docs/limitations.md` flips). Then, from the new `main`, demo pull requests that prove the bundle path of the `Ontology PR` check (impact report and migration-note gate) on GitHub.
 
 ## Next tasks (Week 2, tracked as GitHub issues)
 

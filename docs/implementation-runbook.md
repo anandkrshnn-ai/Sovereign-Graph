@@ -24,7 +24,7 @@ keep their numbers, minus the parts that already shipped in Stages 1–2.
 | 0 | Baseline and guardrails | ✅ done | PR #1 | |
 | 1 | Identity, tenancy, secrets | ✅ done | PR #2 | |
 | 2 | Observability, resilience, deployment | ✅ done | PR #3 | |
-| 3 | Publish and review the ontology | 🟡 built; Oxigraph-in-CI proof and the 0.3.0 release remain | #5, #6, #7 | W1 |
+| 3 | Publish and review the ontology | ✅ built and proven in CI (live OIDC, Fuseki, Oxigraph); 0.3.0 cut. 🟡 The PR gate's bundle path is still to be proven on GitHub | #5, #6, #7 | W1 |
 | 4 | First governed pipeline for a design partner (connector → draft bundle → steward → MCP → evidence → demo) | ❌ not started | #8 – #17 | W2 – W6 |
 | 5 | Discovery with provenance | ⏸ gated behind Gate B (issue #17); design record is PR #4 | PR #4 | not scheduled |
 | 6 | Neo4j as a projection | ❌ unscheduled | — | not scheduled |
@@ -126,12 +126,12 @@ happened to run next.
 
 ---
 
-## Stage 3 — Publish and review the ontology (🟡 built; Oxigraph proof and release remain)
+## Stage 3 — Publish and review the ontology (✅ built and proven in CI; the PR gate's bundle path remains to prove on GitHub)
 
 **Why.** `compile` proves the bundle can become RDF; `sync` proves the store is a projection of git and nothing
 else; the PR gate puts the consequence of a change in front of a reviewer. Together they are the authority model.
 Week 1 (issues #5, #6, #7) finishes it: docs that tell the truth, the policy half of the gate, and CI proof that the
-live OIDC path and Oxigraph work before 0.3.0 is cut.
+live OIDC path and Oxigraph work before 0.3.0 is cut. Both ran green on PR #18 and on `main` (run 52073077206).
 ### 3a. Publish the artefact, not just generate it (🟡 plumbing done, decision open)
 
 **Why.** `compile` proves the bundle can become RDF; `sync` proves the store is a
@@ -191,9 +191,8 @@ projection of git and nothing else. That pair is the whole authority model.
 
 **Left.**
 - Choose the authority (see Decision). The plumbing is vendor-neutral until you do.
-- Oxigraph SPARQL assertions in CI (issue #7): the matrix cell ran green on PR #18 (run 52058391067) with the
-  image now pinned by digest. `docs/limitations.md` still lists Oxigraph as unproven until the release commit
-  after merge applies its edit (see the release draft); it wins until then.
+- Oxigraph SPARQL assertions in CI (issue #7): done. The matrix cell is green on `main` (run 52073077206) with the image pinned
+  by digest, and `docs/limitations.md` no longer lists Oxigraph as unproven.
 - UPI precision (0.781: no PSP allowlist, so `team@internal` is a VPA) is tracked as issue #16 in Stage 4, not here.
 
 **Acceptance.** Two CI runs publish once and no-op the second time (the
@@ -249,23 +248,21 @@ branches are left alone unless you pass `--force`.
   `scripts/demo-ontology-pr.sh` shows all three outcomes.
 
 **Left.**
-- Enable, in the GitHub repository settings, a branch-protection rule on `main` that requires the eight checks listed in
-  `docs/limitations.md` (`Ontology PR`, `test (3.10)`, `test (3.11)`, `test (3.12)`, `neo4j-integration`,
-  `oidc-integration`, `store-integration (fuseki)`, `store-integration (oxigraph)`; not `dependency-audit`). Files in
-  the repository cannot turn this on, and `main` is unprotected as of 2026-12-27. Code Owner review is deliberately not
-  required while there is a single owner (GitHub bars self-approval), so CODEOWNERS is advisory until a second
-  maintainer exists.
+- Branch protection on `main` requires the eight checks listed in `docs/limitations.md` (configured 2026-12-27; admin bypass is
+  on, so it is not a hard stop for the owner). Code Owner review is deliberately not required while there is a single owner
+  (GitHub bars self-approval), so CODEOWNERS is advisory until a second maintainer exists.
 - A preview environment: `sync` the PR branch to a `pr-<number>` graph so a steward can query the proposed
   ontology before merging. Not scheduled.
-- Prove the workflow on GitHub: run it on a real breaking PR and a real non-breaking one. Locally, the gate logic
-  is covered by `tests/test_migration_note.py` (including real impact reports) and the scripts; the YAML itself has
-  only been parsed and structurally tested.
+- Prove the bundle path of the workflow on GitHub: run it on a real breaking PR and a real non-breaking bundle PR. The
+  no-bundle path already reports on every PR (proven on PR #18). Locally, the gate logic is covered by
+  `tests/test_migration_note.py` (including real impact reports) and the scripts; the bundle-path YAML itself has only been
+  parsed and structurally tested.
 
 **Acceptance.** A PR that deprecates a metric gets a comment naming the concepts that depend on it, and the check
 fails until the description has a migration note; a PR that adds a concept passes with an informational report.
 
 **Decision (resolved).** Breaking changes need a migration note in the PR body. `--fail-on-breaking` plus a required
-section is the cheapest governance that works. The gate checks that a note exists; the code owners judge it.
+section is the cheapest governance that works. The gate checks that a note exists; a human reviewer judges it (CODEOWNERS is advisory).
 
 ---
 ## Stage 4 — First governed pipeline for a design partner (plan weeks 2–6, ❌ not started)
