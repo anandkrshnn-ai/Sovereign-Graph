@@ -262,6 +262,17 @@ can guard requests, and `X-Subject` / `X-Roles` are honoured only when `SOVEREIG
 A rejected read returns the same `404` as a missing entity, so callers can't probe for existence. What this does not
 give you (shared DuckDB file and audit log across tenants, no encryption at rest) is in [limitations](docs/limitations.md).
 
+## MCP server (read-only, stdio)
+```bash
+pip install -e ".[mcp]"
+# dev only: SOVEREIGN_ENV=dev, SOVEREIGN_ALLOW_DEV_HEADERS=1, SOVEREIGN_MCP_SUBJECT=bob, SOVEREIGN_MCP_ROLES=analyst
+# production: SOVEREIGN_OIDC_ISSUER=... and SOVEREIGN_MCP_TOKEN=<bearer jwt>
+SOVEREIGN_MCP_BUNDLES='{"acme": "demo/bundles/acme_retail"}' python -m sovereign_api.mcp_server
+```
+Point an MCP host at that command (stdio). Tools: `check_answerable`, `okf_read_concept` (`ALLOW` / `ESCALATE` /
+`REJECT` / `REFUSE`), `entity_as_of`, `audit_verify`. All are read-only and go through the same token verification,
+tenant scoping, policy and audit as the HTTP API; see "MCP facade" in [docs/limitations.md](docs/limitations.md).
+
 ## Repository layout
 ```
 main.py                     thin entry point (uvicorn main:app)
